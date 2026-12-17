@@ -235,8 +235,10 @@ Knowledge about Cognito gets old, so these were read in AWS's documents and tool
 - **The first sign-in of an invited person.** The account is in the state `FORCE_CHANGE_PASSWORD`. The
   password from the email is accepted, but instead of tokens Cognito answers `NEW_PASSWORD_REQUIRED`, and
   only the new password brings the tokens. The emailed password works for 7 days.
-- **Can SAM switch the authorizer by a parameter?** No. We asked SAM's own translator: an `!If` gives
-  "DefaultAuthorizer is not a string", and a `!Ref` can only name an authorizer, not switch it off.
+- **Can SAM switch the authorizer by a parameter?** Not by itself. We asked SAM's own translator: an `!If`
+  gives "DefaultAuthorizer is not a string", and a `!Ref` can only name an authorizer, not switch it off. With
+  a second transform, `AWS::LanguageExtensions`, it works, at least in the copy inside the SAM CLI. Then one
+  parameter opens all 19 routes. That is exactly what we do not want on AWS, so we do not use it.
 
 ### On AWS sign-in is always on, and `AuthMode` is gone
 

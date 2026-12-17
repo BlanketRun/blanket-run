@@ -67,8 +67,8 @@ Resources:
           ThrottlingBurstLimit: 300
           ThrottlingRateLimit: 100
       # Nobody gets past this without an ID token of the user pool, sent as it is in the header
-      # "Authorization". This covers every route below. SAM cannot switch it off by a parameter,
-      # so demo sign-in exists only on a laptop (tools/local_api.py).
+      # "Authorization". This covers every route below. On purpose no parameter can switch it off:
+      # demo sign-in exists only on a laptop (tools/local_api.py).
       Auth:
         DefaultAuthorizer: SignedIn
         # The browser asks first if it may call (OPTIONS) and sends no token with that question.
