@@ -140,3 +140,29 @@ Everyone who is signed in sees the runs, but only the coordinator of the need se
 
 Lambda tries a failed event again twice. If it still fails, the volunteer's app sends the event
 again with its next look at `GET /runs/mine`. A queue for dead events would need someone to watch it.
+
+## 17 December 2026 - local tools and the proof
+
+### The local API answers one request at a time
+
+moto does not promise that a conditional write is atomic when two threads use it at once. So a
+lock lets one request through at a time, and a local pass checks our logic, not real parallel
+requests. The README says so next to the result.
+
+### How the proof tells "throttled" from "our answer"
+
+Every answer from our code has the header `X-Blanket-Run`. An answer without it came from API
+Gateway: 429 for its own limit, or a plain 500 when Lambda has no free copy. Only those are sent
+again. A request that got no answer at all is never sent again, because our code may have run; it
+counts as a failure.
+
+### The proof warms up first
+
+It sends 100 claims for a bundle that does not exist. They change nothing, but the connections are
+open and the Lambdas are awake when the real 100 arrive. Otherwise slow starts would spread them
+out and make the test easier than it looks.
+
+### The proof was made to fail before it was believed
+
+We ran it against two broken copies: one where a claim ignores that the bundle is taken, and one
+that writes a second delivery row. It failed both.

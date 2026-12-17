@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
+import boto3
 import cfn
+from moto import mock_aws
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -33,8 +35,16 @@ class LocalApp:
             name: value for name, value in cfn.environment(self.template).items() if name != "EVENT_BUS_NAME"
         }
 
-    def configure(self, **more):
-        os.environ.update(self.settings() | {name: str(value) for name, value in more.items()})
+    def start(self, **more_settings):
+        """Start moto and create the tables. From here on no call can leave this computer."""
+        os.environ.update(self.settings() | {name: str(value) for name, value in more_settings.items()})
+        # moto wants some Region to exist; any will do. The key is fake on purpose.
+        os.environ["AWS_DEFAULT_REGION"] = boto3.Session().get_available_regions("dynamodb")[0]
+        os.environ["AWS_ACCESS_KEY_ID"] = os.environ["AWS_SECRET_ACCESS_KEY"] = "local"
+        mock_aws().start()
+        from blanket import db
+
+        cfn.create_tables(db.client(), self.template)
 
     def call(self, function, event):
         return self.handlers[function](event, None)
