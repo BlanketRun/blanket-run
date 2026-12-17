@@ -1,11 +1,19 @@
 """Does the stock add up? Looks at every table at once."""
 
+import contextlib
+import os
 from collections import Counter
+from urllib.parse import urlsplit
 
 from moto.core import DEFAULT_ACCOUNT_ID
 from moto.dynamodb.models import dynamodb_backends
 
 from blanket import db
+
+# Normally moto plays DynamoDB. If this setting points to DynamoDB Local, Amazon's own offline
+# version, the same tests run there. It has Amazon's rules and takes real parallel requests.
+DYNAMODB_LOCAL = os.environ.get("AWS_ENDPOINT_URL_DYNAMODB", "")
+assert urlsplit(DYNAMODB_LOCAL).hostname in (None, "localhost", "127.0.0.1"), "tests stay on this computer"
 
 
 def backend():
@@ -13,9 +21,18 @@ def backend():
     return dynamodb_backends[DEFAULT_ACCOUNT_ID][db.client().meta.region_name]
 
 
+# test_parallel.py puts a real lock here, so nobody writes while we look.
+looking = contextlib.nullcontext()
+
+
 def table(name):
-    stored = backend().tables[f"{name}Table"]
-    return [{name: value.cast_value for name, value in item.attrs.items()} for item in stored.all_items()]
+    """Everything in a table, as normal Python values."""
+    if DYNAMODB_LOCAL:
+        pages = db.client().get_paginator("scan").paginate(TableName=f"{name}Table", ConsistentRead=True)
+        return [db._plain(item) for page in pages for item in page["Items"]]
+    with looking:
+        stored = list(backend().tables[f"{name}Table"].all_items())
+        return [{name: value.cast_value for name, value in item.attrs.items()} for item in stored]
 
 
 def check():

@@ -52,6 +52,14 @@ def create_tables(client, template):
         client.create_table(TableName=name, **request)
 
 
+def delete_tables(client, template):
+    """Delete the tables of the template, and no others, from a database on this computer."""
+    existing = client.list_tables()["TableNames"]
+    for name in resources(template, "AWS::DynamoDB::Table"):
+        if name in existing:
+            client.delete_table(TableName=name)
+
+
 def environment(template):
     """The functions' settings from Globals. Parameters get their default, and a table or bus gets
     its logical id as its name."""

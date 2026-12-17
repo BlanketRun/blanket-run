@@ -1,9 +1,11 @@
+import contextlib
 import logging
 import os
 
 import cfn
 import dynamo_lint
 import pytest
+from books import DYNAMODB_LOCAL
 from iam import Guard
 from local_app import LocalApp
 from moto import mock_aws
@@ -20,14 +22,22 @@ os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
 os.environ["AWS_ACCESS_KEY_ID"] = os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"
 
 
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if DYNAMODB_LOCAL and item.get_closest_marker("moto_only"):
+            item.add_marker(pytest.mark.skip(reason="looks inside moto"))
+
+
 @pytest.fixture(autouse=True)
 def aws(monkeypatch):
     """A fresh, empty set of tables for every test, and the settings from the template."""
     for name, value in APP.settings().items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(db.time, "sleep", lambda _: None)  # one request at a time: nobody to wait for
-    with mock_aws():
+    with contextlib.nullcontext() if DYNAMODB_LOCAL else mock_aws():
         db.client.cache_clear()
+        if DYNAMODB_LOCAL:
+            cfn.delete_tables(db.client(), TEMPLATE)
         cfn.create_tables(db.client(), TEMPLATE)
         dynamo_lint.install(db.client())
         yield

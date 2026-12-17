@@ -9,6 +9,8 @@ from books import check, table
 from interleave import explore
 from world import FAR, MIDDLE
 
+pytestmark = pytest.mark.moto_only  # it copies moto's memory to start every order from the same state
+
 
 @pytest.fixture
 def every_order(world):

@@ -82,8 +82,8 @@ pytest
 cfn-lint template.yaml
 ```
 
-`pytest` takes a few minutes. `pytest -k "not interleavings"` leaves out the slowest part. For the web
-app, in the folder `web`:
+`pytest` takes a few minutes. `pytest -k "not interleavings and not parallel"` leaves out the two slowest
+files. For the web app, in the folder `web`:
 
 ```
 npm test
@@ -105,8 +105,32 @@ last local result is in [docs/results/prove-local.json](docs/results/prove-local
 
 **What a local pass does not show.** The local database (moto) is a simulation, and it does not promise
 to be atomic when several requests really arrive at once. So the local API answers one request at a time,
-and a local pass checks our logic only. Real parallel requests are tested when the same command runs
-against the deployed API.
+and a local pass checks our logic only. The same command against the deployed API is the real test.
+
+### A stricter check, optional
+
+[DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html)
+is Amazon's own offline version of the database. It needs Java. It has Amazon's rules and takes requests
+in parallel, so `tests/test_parallel.py` can send 100 claims that really run side by side, after all 100
+have read "this bundle is free". Download it, start it in its own folder, and run the tests against it:
+
+```
+java -Djava.library.path=./DynamoDBLocal_lib -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8123
+```
+
+macOS and Linux:
+
+```
+AWS_ENDPOINT_URL_DYNAMODB=http://localhost:8123 pytest
+```
+
+Windows (PowerShell):
+
+```
+$env:AWS_ENDPOINT_URL_DYNAMODB="http://localhost:8123"; pytest
+```
+
+Tests that look inside moto are skipped there. All others passed on 18 December 2026 with version 3.3.2.
 
 ## Deploy it to AWS
 
@@ -179,13 +203,15 @@ proof is still valid with a low limit, but fewer requests really run side by sid
 
 ## What works and what does not
 
-**Checked on a laptop:** all tests, `cfn-lint`, `sam validate --lint`, `sam build`, `npm run build`, the
-proof against the local API, and a whole evening played in a browser with all three roles.
+**Checked on a laptop:** all tests, the same tests on Amazon's DynamoDB Local with 100 claims in parallel,
+`cfn-lint`, `sam validate --lint`, `sam build`, `npm run build`, the proof against the local API, and a
+whole evening played in a browser with all three roles.
 
 **Not checked: anything on real AWS.** Most likely to need a fix on the first deploy are things a
 simulation cannot show: permissions (the tests compare each policy with the calls the code makes, but that
-is our own check, not AWS), the timers, and the event bus. The Windows commands have not been tried on
-Windows either.
+is our own check, not AWS), the timers, and the event bus. DynamoDB Local also never reports a
+`TransactionConflict`, the error for two transactions on the same item; we only test that by faking it.
+The Windows commands have not been tried on Windows either.
 
 **Not built yet**, with the place where each one plugs in:
 

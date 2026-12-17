@@ -84,6 +84,7 @@ def scheduler(monkeypatch):
     return client
 
 
+@pytest.mark.moto_only
 def test_a_claim_sets_one_timer_that_fires_after_the_expiry_and_then_disappears(world, scheduler):
     run = world.claimed("ravi", world.need())
     timer = scheduler.get_schedule(GroupName="claims", Name=f"expire-{run['runId']}")
@@ -98,6 +99,7 @@ def test_a_claim_sets_one_timer_that_fires_after_the_expiry_and_then_disappears(
     assert timer["Target"]["Arn"].endswith(":expire") and timer["Target"]["RoleArn"].endswith("/timer")
 
 
+@pytest.mark.moto_only
 @pytest.mark.logs_errors
 def test_without_a_timer_the_claim_still_stands_and_still_expires(world, scheduler, travel):
     scheduler.delete_schedule_group(Name="claims")

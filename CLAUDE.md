@@ -5,7 +5,9 @@ React. Read `README.md` first, then `docs/decisions.md` for the reasons.
 
 ## Commands
 
-- Tests: `.venv/bin/python -m pytest` (a few minutes), quick: add `-k "not interleavings"`
+- Tests: `.venv/bin/python -m pytest` (a few minutes), quick: add `-k "not interleavings and not parallel"`
+- Same tests on DynamoDB Local, if it runs on port 8123: put
+  `AWS_ENDPOINT_URL_DYNAMODB=http://localhost:8123` in front
 - Template: `.venv/bin/cfn-lint template.yaml`, `sam validate --lint`, `sam build`
 - Local API: `.venv/bin/python tools/local_api.py --seed` then `cd web && npm run dev`
 - Proof: `.venv/bin/python tools/prove.py --api http://localhost:8000`

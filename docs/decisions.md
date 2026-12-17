@@ -201,3 +201,22 @@ The role is kept per tab, so three windows can show three roles side by side in 
 
 Without a map, a shelter's place comes from a short list of areas (`web/src/places.js`) or from the
 phone's own position. The map will replace the list.
+
+## 18 December 2026 - a second opinion on the races
+
+### The same tests also run on DynamoDB Local
+
+moto is an open-source imitation of DynamoDB. DynamoDB Local is Amazon's own offline
+version: it checks our expressions by Amazon's rules and takes requests in parallel. One setting
+(`AWS_ENDPOINT_URL_DYNAMODB`) sends the tests there. They refuse any address that is not on this
+computer, and they delete only our own five tables.
+
+`tests/test_parallel.py` is the hardest case we could build: 100 volunteers all read "this bundle is
+free", and only then may anyone write. On moto each database call takes a lock, because that is what
+DynamoDB promises. On DynamoDB Local there is no lock, and Amazon's program decides who wins.
+
+Result on 18 December 2026, version 3.3.2: every test that does not look inside moto passed. One winner,
+99 refused; one code sent 10 times counted once.
+
+What it still does not show: DynamoDB Local never reports a `TransactionConflict`. Our code for that
+error is only tested with a faked one. The proof against the deployed API stays the test that counts.

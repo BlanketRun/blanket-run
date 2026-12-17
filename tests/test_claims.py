@@ -70,6 +70,7 @@ def test_a_claim_that_read_the_bundle_too_early_is_still_refused(world, stale):
     assert len(world.stored("Needs", need)["incoming"]) == 1
 
 
+@pytest.mark.moto_only
 def test_a_lost_answer_does_not_turn_the_winner_into_a_loser(world):
     """The write worked but the answer got lost. boto3 repeats it, and the repeat is refused,
     because the bundle is already taken: by this very claim."""
