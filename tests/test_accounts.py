@@ -11,6 +11,7 @@ import pytest
 from botocore.exceptions import NoCredentialsError
 from botocore.stub import Stubber
 from conftest import TEMPLATE
+from faults import lose_answer
 
 pytestmark = pytest.mark.moto_only
 
@@ -191,6 +192,14 @@ def test_an_invited_person_has_to_choose_a_password_first(cloud):
     )
     with pytest.raises(SystemExit, match="has not chosen a password yet"):
         cloud.accounts.sign_in("ravi@example.org", SECRET)
+
+
+def test_an_answer_that_gets_lost_does_not_stop_anything(run, cloud):
+    """The account was made, but the answer got lost. boto3 asks again, and hears that it exists."""
+    seen = lose_answer("AdminCreateUser", client=cloud.cognito)
+    run("--email", "ravi@example.org", "--name", "Ravi", "--role", "volunteer")
+    assert seen["calls"] == 2
+    assert cloud.people() == {"ravi@example.org": ("Ravi", "FORCE_CHANGE_PASSWORD", ["volunteers"])}
 
 
 def test_deleting_an_account_twice_is_fine(cloud):

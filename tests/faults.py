@@ -35,9 +35,10 @@ def refuse(operation, error, times=1, **more):
     return seen
 
 
-def lose_answer(operation, times=1):
+def lose_answer(operation, times=1, client=None):
     """The first `times` writes DO happen, but the answer is lost and boto3 sees a server error.
     boto3 then sends the same write again by itself."""
+    client = client or db.client()
     seen = {"calls": 0}
 
     def answer(request, **_):
@@ -48,5 +49,7 @@ def lose_answer(operation, times=1):
             )
 
     # Every before-send hook runs, also moto's, so the table really changes.
-    db.client().meta.events.register_first(f"before-send.dynamodb.{operation}", answer)
+    client.meta.events.register_first(
+        f"before-send.{client.meta.service_model.service_name}.{operation}", answer
+    )
     return seen

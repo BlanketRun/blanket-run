@@ -42,7 +42,9 @@ class Accounts:
 
     def _create(self, email, name, **how):
         about = {"email": _small(email), "email_verified": "true", "name": name}
-        self._call("admin_create_user", email, UserAttributes=_pairs(about), **how)
+        # If an answer gets lost, boto3 sends the request again, and by then the account is there.
+        with contextlib.suppress(self.cognito.exceptions.UsernameExistsException):
+            self._call("admin_create_user", email, UserAttributes=_pairs(about), **how)
 
     def rename(self, email, name):
         self._call("admin_update_user_attributes", email, UserAttributes=_pairs({"name": name}))

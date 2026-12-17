@@ -350,6 +350,12 @@ never hit a real person.
 created counts as one, so deleting it probably does not help. A run is 102. That is about 98 runs per month
 for free, and 0.015 dollars for each person after that.
 
+### When boto3 repeats a request to make an account
+
+If the answer gets lost, boto3 asks again, and Cognito says that the account exists. It does, because the first
+request made it. So "already exists" is not an error here. It is the same idea as for a lost answer of the
+database.
+
 ### The tools were only tested against a stand-in
 
 The tests run the seed and the proof against moto's Cognito, which signs real tokens, and a small gateway of our
