@@ -30,9 +30,10 @@ def expiry_timer():
     }
 
 
-def auth_mode():
-    """ "demo" must be asked for. Anything else means: trust only the signed-in user."""
-    return os.environ.get("AUTH_MODE", "cognito")
+def demo_sign_in():
+    """Demo sign-in must be asked for, and it only works on a laptop. On AWS the Lambda service sets
+    AWS_LAMBDA_FUNCTION_NAME, which nobody can change, and then no setting can switch demo on."""
+    return os.environ.get("AUTH_MODE") == "demo" and "AWS_LAMBDA_FUNCTION_NAME" not in os.environ
 
 
 def allowed_origin():

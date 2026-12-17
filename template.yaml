@@ -5,13 +5,6 @@ Description: >
   night shelters.
 
 Parameters:
-  AuthMode:
-    Type: String
-    AllowedValues: [demo, cognito]
-    Default: demo
-    Description: >
-      demo believes the headers X-Demo-User and X-Demo-Role, so anyone can be anyone.
-      cognito believes only signed-in users; first switch on the Auth block of the Api below.
   ClaimTtlSeconds:
     Type: Number
     Default: 1200
@@ -40,7 +33,9 @@ Globals:
       ApplicationLogLevel: INFO
     Environment:
       Variables:
-        AUTH_MODE: !Ref AuthMode
+        # Not a parameter, on purpose. An update keeps the old value of every parameter, so a stack
+        # that was once deployed with AuthMode=demo would have stayed on demo without a word.
+        AUTH_MODE: cognito
         CLAIM_TTL_SECONDS: !Ref ClaimTtlSeconds
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         EVENT_BUS_NAME: !Ref Bus
@@ -62,7 +57,7 @@ Resources:
       Cors:
         AllowOrigin: !Sub "'${AllowedOrigin}'"
         AllowMethods: "'GET,POST,PATCH,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization,X-Demo-User,X-Demo-Role'"
+        AllowHeaders: "'Content-Type,Authorization'"
         MaxAge: "'600'"
       MethodSettings:
         # The 100-claim test sends 100 requests in one moment. A burst limit under 200 would
@@ -71,9 +66,25 @@ Resources:
           HttpMethod: "*"
           ThrottlingBurstLimit: 300
           ThrottlingRateLimit: 100
-      # API Gateway's own answers (throttled, unknown path) in the same shape as ours, and with
-      # the CORS header, or a browser would hide them from the web app.
+      # Nobody gets past this without an ID token of the user pool, sent as it is in the header
+      # "Authorization". This covers every route below. SAM cannot switch it off by a parameter,
+      # so demo sign-in exists only on a laptop (tools/local_api.py).
+      Auth:
+        DefaultAuthorizer: SignedIn
+        # The browser asks first if it may call (OPTIONS) and sends no token with that question.
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          SignedIn:
+            UserPoolArn: !GetAtt UserPool.Arn
+      # API Gateway's own answers (not signed in, throttled, unknown path) in the same shape as
+      # ours, and with the CORS header, or a browser would hide them from the web app.
       GatewayResponses:
+        UNAUTHORIZED:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"SIGN_IN","message":"Please sign in first."}}'
         DEFAULT_4XX:
           ResponseParameters:
             Headers:
@@ -86,20 +97,6 @@ Resources:
               Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
           ResponseTemplates:
             application/json: '{"error":{"code":"$context.error.responseType","message":$context.error.messageString}}'
-
-      # SIGN-IN IS PREPARED BUT SWITCHED OFF. To switch it on:
-      #   1. remove the "# " in front of the six lines that start with "Auth:"
-      #   2. deploy with AuthMode=cognito
-      #   3. create users in the UserPool and put each one in a group (coordinators, organisers, ...)
-      #   4. send the ID token in the Authorization header: web/src/session.js is the place for it
-      # Do both 1 and 2. With AuthMode=cognito alone, every request is answered with 401, because
-      # the code only believes claims that API Gateway has checked.
-      # Auth:
-      #   DefaultAuthorizer: SignedIn
-      #   AddDefaultAuthorizerToCorsPreflight: false
-      #   Authorizers:
-      #     SignedIn:
-      #       UserPoolArn: !GetAtt UserPool.Arn
 
   # -------------------------------------------------------------- Functions ---
   # One per area, each allowed to do only what its code does. tests/test_permissions.py checks both
@@ -487,8 +484,10 @@ Resources:
                 Action: lambda:InvokeFunction
                 Resource: !GetAtt ExpireClaimFunction.Arn
 
-  # -------------------------------------------------- Sign-in (not used yet) ---
-  # Created now so accounts and groups can be prepared. See AuthMode.
+  # ---------------------------------------------------------------- Sign-in ---
+  # Accounts are made by the team only (tools/invite.py). The group decides what a person may do.
+  # Leave UsernameAttributes as it is: it cannot be changed after the pool exists, and a new pool
+  # would lose every account.
 
   UserPool:
     Type: AWS::Cognito::UserPool

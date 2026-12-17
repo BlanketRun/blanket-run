@@ -5,13 +5,24 @@ import json
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from blanket import audit, db
+from blanket import audit, config, db
 
 # Made-up places in one city, a few kilometres apart.
 DROP = {"lat": 28.6139, "lng": 77.2090}
 NEAR = {"lat": 28.6200, "lng": 77.2100}
 MIDDLE = {"lat": 28.6500, "lng": 77.2300}
 FAR = {"lat": 28.7000, "lng": 77.1000}
+
+
+def claims_of(who, *roles):
+    """What an ID token says about a person, the way API Gateway hands it to a Lambda: all as text.
+    The id is not the name, so a test notices when the code mixes them up."""
+    return {
+        "sub": who,
+        "name": f"Name of {who}",
+        "email": f"{who}@mail.test",
+        "cognito:groups": ",".join(f"{role}s" for role in roles),
+    }
 
 
 @dataclass
@@ -30,9 +41,12 @@ class World:
         self.app = app
 
     def send(self, method, path, who, role, body=None, query=None):
-        headers = {"X-Demo-User": quote(who), "X-Demo-Role": role}
+        """A request by someone who is signed in. With the fixture `demo`: by the demo headers."""
+        demo = config.demo_sign_in()
+        headers = {"X-Demo-User": quote(who), "X-Demo-Role": role} if demo else {}
+        claims = None if demo else claims_of(who, role)
         text = None if body is None else json.dumps(body)
-        status, headers, answer = self.app.http(method, path, headers, text, query)
+        status, headers, answer = self.app.http(method, path, headers, text, query, claims)
         return Answer(status, json.loads(answer), headers)
 
     # ------------------------------------------------------------- people ---

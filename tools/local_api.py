@@ -69,10 +69,12 @@ def make_handler(app):
 
 
 def _cors(template):
-    """AllowHeaders: "'Content-Type,...'" in the template becomes Allow-Headers here."""
+    """AllowHeaders: "'Content-Type,...'" in the template becomes Allow-Headers here, plus the two
+    headers of the demo sign-in, which only this API knows."""
     settings = cfn.resources(template, "AWS::Serverless::Api")["Api"]["Cors"]
     names = {"AllowMethods": "Allow-Methods", "AllowHeaders": "Allow-Headers", "MaxAge": "Max-Age"}
-    return {names[key]: value.strip("'") for key, value in settings.items() if key in names}
+    allowed = {names[key]: value.strip("'") for key, value in settings.items() if key in names}
+    return allowed | {"Allow-Headers": f"{allowed['Allow-Headers']},X-Demo-User,X-Demo-Role"}
 
 
 def sweep(app):

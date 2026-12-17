@@ -5,7 +5,7 @@ import json
 import cfn
 import pytest
 from conftest import APP, TEMPLATE
-from world import MIDDLE
+from world import MIDDLE, claims_of
 
 # The API as it was agreed. Written out by hand, so a route cannot disappear by accident.
 AGREED = {
@@ -35,9 +35,11 @@ def test_a_fixed_path_wins_over_a_parameter(world):
     assert world.send("GET", "/runs/active", "ravi", "volunteer").body == {"runs": []}
 
 
-# -------------------------------------------------------------------- sign-in ---
+# ------------------------------------------- demo sign-in, only on a laptop ---
+# Sign-in as it is on AWS has its own file: test_sign_in.py.
 
 
+@pytest.mark.usefixtures("demo")
 @pytest.mark.parametrize(
     "headers",
     [
@@ -55,6 +57,7 @@ def test_without_a_name_and_a_role_nobody_gets_in(headers):
     assert (status, json.loads(body)["error"]["code"]) == (401, "SIGN_IN")
 
 
+@pytest.mark.usefixtures("demo")
 def test_header_names_may_be_in_any_case_and_names_in_any_language(world):
     """A browser on HTTP/2 sends header names in small letters."""
     need, bundle = world.need(), world.bundle()
@@ -82,47 +85,12 @@ def test_the_wrong_role_is_refused(world, method, path, role):
     assert (answer.status, answer.code) == (403, "WRONG_ROLE")
 
 
-class TestWithCognito:
-    """AuthMode=cognito: only what API Gateway has checked counts."""
-
-    @pytest.fixture(autouse=True)
-    def cognito(self, monkeypatch):
-        monkeypatch.setenv("AUTH_MODE", "cognito")
-
-    def ask(self, claims=None, headers=None):
-        event = {
-            "httpMethod": "GET",
-            "resource": "/runs/mine",
-            "headers": headers or {},
-            "requestContext": {},
-        }
-        if claims is not None:
-            event["requestContext"]["authorizer"] = {"claims": claims}
-        return APP.call("RunsFunction", event)["statusCode"]
-
-    def test_the_demo_headers_mean_nothing(self):
-        assert self.ask(headers={"X-Demo-User": "ravi", "X-Demo-Role": "volunteer"}) == 401
-
-    def test_the_checked_claims_decide(self):
-        assert self.ask({"sub": "123", "cognito:groups": "volunteers"}) == 200
-        assert self.ask({"sub": "123", "cognito:groups": "donors,volunteers"}) == 200
-        assert self.ask({"sub": "123", "cognito:groups": "[donors volunteers]"}) == 200
-        assert self.ask({"sub": "123", "cognito:groups": "coordinators"}) == 403
-        assert self.ask({"sub": "123"}) == 403
-        assert self.ask({}) == 401
-
-    def test_a_missing_setting_is_closed_not_open(self, monkeypatch):
-        monkeypatch.delenv("AUTH_MODE")
-        assert self.ask(headers={"X-Demo-User": "ravi", "X-Demo-Role": "volunteer"}) == 401
-
-
 # ------------------------------------------------------------- shape of answers ---
 
 
 @pytest.mark.parametrize("body", ["{", "[1]", '"text"', "NaN", '{"shelterName": NaN}'])
 def test_a_body_that_is_not_an_object_is_refused_politely(body):
-    headers = {"X-Demo-User": "asha", "X-Demo-Role": "coordinator"}
-    status, _, answer = APP.http("POST", "/needs", headers, body)
+    status, _, answer = APP.http("POST", "/needs", body=body, claims=claims_of("asha", "coordinator"))
     error = json.loads(answer)["error"]
     assert status == 400 and set(error) == {"code", "message"} and error["code"] == "BAD_INPUT"
 

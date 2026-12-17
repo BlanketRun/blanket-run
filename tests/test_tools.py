@@ -13,10 +13,13 @@ import pytest
 import seed
 from conftest import APP
 
+pytestmark = pytest.mark.usefixtures("demo")
+
 
 @pytest.fixture
 def serve():
-    """Put the app behind a real port. Returns its address."""
+    """Put the app behind a real port, with demo sign-in, like tools/local_api.py does. Returns its
+    address."""
     servers = []
 
     def start(handler=None):

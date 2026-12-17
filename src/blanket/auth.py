@@ -1,9 +1,9 @@
 """Who is asking? This is the only place that decides it.
 
-AUTH_MODE=demo     believes the headers X-Demo-User and X-Demo-Role. Good for a demo and for the
-                   load test (100 different volunteers), but anyone can claim to be anyone.
-AUTH_MODE=cognito  believes only the claims that API Gateway has checked. The demo headers mean
-                   nothing there, and without a checked token the answer is 401.
+On AWS      only the claims count that API Gateway has checked: it lets no request through without
+            a valid ID token. Without claims the answer is 401, in case a route is ever left open.
+On a laptop with AUTH_MODE=demo (tools/local_api.py) the headers X-Demo-User and X-Demo-Role are
+            believed. Anyone can claim to be anyone, so this does not exist on AWS.
 """
 
 import re
@@ -28,7 +28,7 @@ class User:
 
 
 def identify(event):
-    return _from_headers(event) if config.auth_mode() == "demo" else _from_token(event)
+    return _from_headers(event) if config.demo_sign_in() else _from_token(event)
 
 
 def _from_headers(event):
@@ -51,4 +51,4 @@ def _from_token(event):
 
 
 def _nobody():
-    return ApiError(401, "SIGN_IN", "Please say who you are first.")
+    return ApiError(401, "SIGN_IN", "Please sign in first.")

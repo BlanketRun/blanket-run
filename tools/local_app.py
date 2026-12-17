@@ -29,11 +29,11 @@ class LocalApp:
         self.routes = [(method, _pattern(path), path, function) for method, path, function in ordered]
 
     def settings(self):
-        """What the Lambdas find in their environment, minus the parts that only exist on AWS:
-        without an event bus the reroute runs in this process."""
-        return {
-            name: value for name, value in cfn.environment(self.template).items() if name != "EVENT_BUS_NAME"
-        }
+        """What the Lambdas find in their environment, with two differences: there is no event bus,
+        so the reroute runs in this process, and people sign in with the demo headers."""
+        deployed = cfn.environment(self.template)
+        del deployed["EVENT_BUS_NAME"]
+        return deployed | {"AUTH_MODE": "demo"}
 
     def start(self, **more_settings):
         """Start moto and create the tables. From here on no call can leave this computer."""
@@ -49,8 +49,9 @@ class LocalApp:
     def call(self, function, event):
         return self.handlers[function](event, None)
 
-    def http(self, method, path, headers=None, body=None, query=None):
-        """One request. Returns (status, headers, body text), like API Gateway would."""
+    def http(self, method, path, headers=None, body=None, query=None, claims=None):
+        """One request. Returns (status, headers, body text), like API Gateway would. `claims` is what
+        API Gateway found in a valid ID token. It is never set on a laptop, only by the tests."""
         for verb, pattern, resource, function in self.routes:
             match = pattern.fullmatch(path)
             if verb == method and match:
@@ -61,7 +62,12 @@ class LocalApp:
                     "headers": dict(headers or {}),
                     "pathParameters": {k: unquote(v) for k, v in match.groupdict().items()} or None,
                     "queryStringParameters": dict(query or {}) or None,
-                    "requestContext": {"stage": "local", "httpMethod": method, "resourcePath": resource},
+                    "requestContext": {
+                        "stage": "local",
+                        "httpMethod": method,
+                        "resourcePath": resource,
+                        **({"authorizer": {"claims": claims}} if claims else {}),
+                    },
                     "body": body,
                     "isBase64Encoded": False,
                 }

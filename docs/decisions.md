@@ -220,3 +220,42 @@ Result on 18 December 2026, version 3.3.2: every test that does not look inside 
 
 What it still does not show: DynamoDB Local never reports a `TransactionConflict`. Our code for that
 error is only tested with a faked one. The proof against the deployed API stays the test that counts.
+
+## 18 December 2026 - real sign-in
+
+### What we looked up first
+
+Knowledge about Cognito gets old, so these were read in AWS's documents and tools on 18 December 2026:
+
+- **Which token.** A Cognito authorizer on a route without scopes wants the **ID token**, not the access
+  token ([docs](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-enable-cognito-user-pool.html)).
+- **Which header.** `Authorization`. The docs never say if the word "Bearer" belongs in front. Two examples
+  by AWS send the token alone ([article](https://aws.amazon.com/blogs/compute/authorizing-access-through-a-proxy-resource-to-amazon-api-gateway-and-aws-lambda-using-amazon-cognito-user-pools/),
+  [workshop](https://github.com/aws-samples/aws-serverless-webapp-workshop)), so we do the same.
+- **The first sign-in of an invited person.** The account is in the state `FORCE_CHANGE_PASSWORD`. The
+  password from the email is accepted, but instead of tokens Cognito answers `NEW_PASSWORD_REQUIRED`, and
+  only the new password brings the tokens. The emailed password works for 7 days.
+- **Can SAM switch the authorizer by a parameter?** No. We asked SAM's own translator: an `!If` gives
+  "DefaultAuthorizer is not a string", and a `!Ref` can only name an authorizer, not switch it off.
+
+### On AWS sign-in is always on, and `AuthMode` is gone
+
+The plan was to let the parameter `AuthMode` default to `cognito`. A default only counts for a new stack.
+An update keeps the old value of every parameter, and `samconfig.toml` may name it too, so a stack from
+before would have stayed on `demo` without a word. Behind the authorizer that means: every signed-in person
+can be anyone, by adding a demo header. So the parameter is gone and the template says `cognito`.
+
+The code has a second lock. Demo sign-in needs `AUTH_MODE=demo` **and** a place that is not AWS: Lambda sets
+`AWS_LAMBDA_FUNCTION_NAME` itself, and nobody can change it.
+
+### The tests now sign in like on AWS
+
+Before, they used the demo headers, where the id of a person is also the name. That hides mistakes. Now every
+test sends what API Gateway hands to a Lambda: the claims of a token, with an id, a name and an email that
+differ. Only the tests of the local API use the demo headers.
+
+### The gateway's own "no" is written out
+
+A request without a token never reaches our code, so API Gateway has to answer it in our shape and with the
+CORS header, or a browser hides the answer from the web app. Its docs say that most refusals fall back to
+`DEFAULT_4XX`, but for `UNAUTHORIZED` they do not say so. So that one has its own entry.

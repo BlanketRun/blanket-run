@@ -30,8 +30,9 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(autouse=True)
 def aws(monkeypatch):
-    """A fresh, empty set of tables for every test, and the settings from the template."""
-    for name, value in APP.settings().items():
+    """A fresh, empty set of tables for every test, and the settings from the template. People are
+    signed in as on AWS, so what we test is what gets deployed."""
+    for name, value in (APP.settings() | {"AUTH_MODE": cfn.environment(TEMPLATE)["AUTH_MODE"]}).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(db.time, "sleep", lambda _: None)  # one request at a time: nobody to wait for
     with contextlib.nullcontext() if DYNAMODB_LOCAL else mock_aws():
@@ -75,6 +76,13 @@ def iam(aws, monkeypatch):
     monkeypatch.setattr(reroute, "reroute_need", reroute_need)
     monkeypatch.setattr(timers, "start", start)
     return guard
+
+
+@pytest.fixture
+def demo(aws, monkeypatch):
+    """People sign in as they do at tools/local_api.py, with its own settings."""
+    for name, value in APP.settings().items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture
