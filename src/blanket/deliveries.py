@@ -17,7 +17,7 @@ def confirm(volunteer, run_id, code):
         if run["otpAttempts"] >= MAX_WRONG_CODES:
             raise ApiError(423, "CODE_LOCKED", "Too many wrong codes. Ask the shelter for a new one.")
         if run["otp"] != code:
-            left = _count_wrong_code(run)
+            left = _count_wrong_code(volunteer, run)
             if left is None:
                 continue  # the run changed meanwhile: maybe this code is right now
             hint = f"{left} tries left." if left else "That was the last try. Ask the shelter for a new code."
@@ -26,7 +26,7 @@ def confirm(volunteer, run_id, code):
         need = needs.require(run["needId"])
         filled = need["status"] == "OPEN" and scoring.is_full(_with_delivery(need, run))
         try:
-            db.transact(*_delivery(run, need, filled))
+            db.transact(*_delivery(volunteer, run, need, filled))
         except db.Refused:
             continue
         if filled:
@@ -34,10 +34,10 @@ def confirm(volunteer, run_id, code):
         return runs.require(run_id), False
 
 
-def _delivery(run, need, filled):
+def _delivery(volunteer, run, need, filled):
     """Everything a delivery changes. It happens together or not at all."""
     at = clock.iso()
-    run_id, bundle_id, need_id, volunteer = run["runId"], run["bundleId"], run["needId"], run["volunteerId"]
+    run_id, bundle_id, need_id = run["runId"], run["bundleId"], run["needId"]
     delivered = _with_delivery(need, run)["delivered"]
     kinds = sorted(run["items"])
     counts = "".join(f", #delivered.#{kind} = :{kind}" for kind in kinds)
@@ -76,7 +76,7 @@ def _delivery(run, need, filled):
                 "deliveryId": run_id,
                 "bundleId": bundle_id,
                 "needId": need_id,
-                "volunteerId": volunteer,
+                "volunteerId": volunteer.id,
                 "shelterName": need["shelterName"],
                 "items": run["items"],
                 "deliveredAt": at,
@@ -108,7 +108,7 @@ def _must_be_on_the_road(run):
     raise ApiError(409, "RUN_ENDED", "This run has ended.")
 
 
-def _count_wrong_code(run):
+def _count_wrong_code(volunteer, run):
     """Add one wrong try, at most up to the limit. Returns the tries left, or None if the run
     is no longer as we read it."""
     try:
@@ -124,9 +124,7 @@ def _count_wrong_code(run):
         return None
     left = MAX_WRONG_CODES - before["otpAttempts"] - 1
     audit.write(
-        audit.bundle_row(
-            run["bundleId"], "WRONG_CODE", run["volunteerId"], runId=run["runId"], triesLeft=left
-        )
+        audit.bundle_row(run["bundleId"], "WRONG_CODE", volunteer, runId=run["runId"], triesLeft=left)
     )
     return left
 

@@ -155,7 +155,7 @@ function IncomingRun({ run, onChange }) {
     <div className="incoming-run">
       <p>
         <b>{itemsText(run.items)}</b>
-        <span>{run.volunteerId}</span>
+        <span>{run.volunteerName ?? "A volunteer"}</span>
       </p>
       <p className="digits" role="img" aria-label={`Code ${run.otp.split("").join(" ")}`}>
         {run.otp.split("").map((digit, place) => (

@@ -23,7 +23,8 @@ def create(coordinator, body):
         "urgency": validate.urgency(body) if "urgency" in body else "medium",
         "needBy": validate.need_by(body) if body.get("needBy") else clock.iso(clock.now() + DEFAULT_NEED_BY),
         "status": "OPEN",
-        "coordinatorId": coordinator,
+        "coordinatorId": coordinator.id,
+        "coordinatorName": coordinator.name,
         "ledgerVersion": 0,
         "createdAt": at,
         "updatedAt": at,
@@ -45,7 +46,7 @@ def require(need_id):
 
 def require_mine(need_id, coordinator):
     need = require(need_id)
-    if need["coordinatorId"] != coordinator:
+    if need["coordinatorId"] != coordinator.id:
         raise ApiError(403, "NOT_YOUR_NEED", "Only the coordinator who posted this need can do that.")
     return need
 
@@ -61,7 +62,7 @@ def listing(status="OPEN", coordinator=None, ended_limit=100):
             found += db.query(
                 "Needs", "status", ended, index="byStatus", newest_first=True, limit=ended_limit
             )
-    return [need for need in found if coordinator in (None, need["coordinatorId"])]
+    return [need for need in found if coordinator is None or need["coordinatorId"] == coordinator.id]
 
 
 def change(coordinator, need_id, body):
@@ -122,12 +123,18 @@ def not_open(need, **extra):
 
 
 def view(need):
+    """With the name of who posted it, for coordinators and organisers. Needs from before we had names
+    have none."""
+    return {**view_for_board(need), "coordinatorName": need.get("coordinatorName")}
+
+
+def view_for_board(need):
     """What everyone may see. `progress` is the three numbers a coordinator cares about."""
     coming = scoring.on_the_way(need)
     missing = scoring.missing(need)
     public = (
         "needId", "shelterName", "lat", "lng", "items", "delivered", "urgency", "needBy",
-        "status", "coordinatorId", "createdAt", "updatedAt", "confirmedAt",
+        "status", "createdAt", "updatedAt", "confirmedAt",
     )  # fmt: skip
     return {
         **{field: need[field] for field in public},

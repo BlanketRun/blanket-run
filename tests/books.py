@@ -69,6 +69,8 @@ def check():
         else:
             assert lists == []
         assert (run["status"] == "DELIVERED") == (run["runId"] in deliveries)
+        if run["status"] == "DELIVERED":
+            assert deliveries[run["runId"]]["volunteerId"] == run["volunteerId"]
         # Five wrong codes lock a run, and a locked run cannot have been delivered.
         assert run["otpAttempts"] <= (4 if run["status"] == "DELIVERED" else 5)
 

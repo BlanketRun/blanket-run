@@ -113,7 +113,8 @@ async def prove(address):
         )["bundle"]
         need_id, bundle_id = need["needId"], bundle["bundleId"]
         try:
-            claims = await prove_one_winner(api, tag, need_id, bundle_id)
+            volunteers = [f"proof-{tag}-{number}" for number in range(CLAIMS)]
+            claims = await prove_one_winner(api, omar, volunteers, need_id, bundle_id)
             codes = None
             if claims["answers"].get("200") == 1:  # with two winners there is nothing left to prove
                 codes = await prove_counted_once(api, asha, claims["winner"], need_id, bundle_id)
@@ -126,10 +127,10 @@ async def prove(address):
     return {"claims": claims, "codes": codes, "sentAgain": {" ".join(k): n for k, n in api.resent.items()}}
 
 
-async def prove_one_winner(api, tag, need_id, bundle_id):
+async def prove_one_winner(api, omar, volunteers, need_id, bundle_id):
     def claim(number, bundle, phase):
         body = {"bundleId": bundle, "needId": need_id}
-        return api.send("POST", "/claims", f"proof-{tag}-{number}", "volunteer", body, phase)
+        return api.send("POST", "/claims", volunteers[number], "volunteer", body, phase)
 
     # First a round for a bundle that does not exist. It changes nothing, but it opens 100
     # connections and wakes up the Lambdas, so that the real round really arrives together.
@@ -137,9 +138,14 @@ async def prove_one_winner(api, tag, need_id, bundle_id):
     await asyncio.sleep(1)
     answers, took = await at_once(*(claim(n, bundle_id, "claims") for n in range(CLAIMS)))
 
-    winners = [body["run"] for status, body in answers if status == 200]
-    trail = await api.need_ok("GET", f"/audit/bundle/{bundle_id}", "proof", "donor")
-    stored = await api.need_ok("GET", f"/bundles/{bundle_id}", "proof", "donor")
+    # No answer shows the id of a person, so we remember who sent the request that won.
+    winners = [
+        {"who": who, "run": body["run"]}
+        for who, (status, body) in zip(volunteers, answers, strict=True)
+        if status == 200
+    ]
+    trail = await api.need_ok("GET", f"/audit/bundle/{bundle_id}", omar, "organiser")
+    stored = await api.need_ok("GET", f"/bundles/{bundle_id}", omar, "organiser")
     return {
         "answers": dict(Counter(label(*answer) for answer in answers)),
         "audit": dict(Counter(row["action"] for row in trail["entries"])),
@@ -149,8 +155,9 @@ async def prove_one_winner(api, tag, need_id, bundle_id):
     }
 
 
-async def prove_counted_once(api, asha, run, need_id, bundle_id):
-    ravi, path = run["volunteerId"], f"/runs/{run['runId']}"
+async def prove_counted_once(api, asha, winner, need_id, bundle_id):
+    ravi, run = winner["who"], winner["run"]
+    path = f"/runs/{run['runId']}"
     incoming = await api.need_ok("GET", f"/needs/{need_id}/incoming", asha, "coordinator")
     code = {"otp": next(r["otp"] for r in incoming["runs"] if r["runId"] == run["runId"])}
 
@@ -162,9 +169,9 @@ async def prove_counted_once(api, asha, run, need_id, bundle_id):
     await api.need_ok("POST", f"{path}/pickup", ravi, "volunteer")
     answers, took = await at_once(*(confirm("codes") for _ in range(CONFIRMS)))
 
-    need = (await api.need_ok("GET", f"/needs/{need_id}", "proof", "donor"))["need"]
+    need = (await api.need_ok("GET", f"/needs/{need_id}", asha, "coordinator"))["need"]
     trails = {
-        kind: await api.need_ok("GET", f"/audit/{kind}/{item}", "proof", "donor")
+        kind: await api.need_ok("GET", f"/audit/{kind}/{item}", asha, "coordinator")
         for kind, item in (("bundle", bundle_id), ("need", need_id))
     }
     return {
@@ -182,7 +189,7 @@ async def prove_counted_once(api, asha, run, need_id, bundle_id):
 def judge(result):
     """The rule from docs/decisions.md, line by line: [(what must be true, is it)]."""
     claims, codes = result["claims"], result["codes"] or {}
-    winner, rows = claims["winner"] or {}, claims["audit"]
+    winner, bundle, rows = claims["winner"], claims["bundle"], claims["audit"]
     return [
         (f"{CLAIMS} claims at once: exactly 1 x 200", claims["answers"].get("200") == 1),
         (
@@ -193,7 +200,9 @@ def judge(result):
         (f"audit trail: exactly {CLAIMS - 1} CLAIM_REJECTED", rows.get("CLAIM_REJECTED") == CLAIMS - 1),
         (
             "the bundle is held by the volunteer who got the 200",
-            bool(winner) and claims["bundle"].get("claimedBy") == winner["volunteerId"],
+            bool(winner)
+            and bundle.get("runId") == winner["run"]["runId"]
+            and bundle.get("claimedByName") == winner["who"],
         ),
         (f"one code {CONFIRMS} times at once: {CONFIRMS} x 200", codes.get("answers") == {"200": CONFIRMS}),
         ("exactly 1 of them did the delivery, the rest were told it was done", codes.get("firstTime") == 1),

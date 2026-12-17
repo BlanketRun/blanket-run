@@ -14,7 +14,7 @@ def create(organiser, body):
         **validate.place(body),
         "items": validate.items(body),
         "status": "AVAILABLE",
-        "organiserId": organiser,
+        "organiserId": organiser.id,
         "createdAt": at,
         "updatedAt": at,
     }
@@ -48,9 +48,16 @@ def claimable(bundle, now):
     return bundle["status"] == "AVAILABLE"
 
 
-def view(bundle):
+def view(bundle, names=False):
+    """With names=True also who has claimed it, for coordinators and organisers."""
     now = clock.now()
-    shown = {key: value for key, value in bundle.items() if key != "organiserId"}
+    public = (
+        "bundleId", "dropPointName", "lat", "lng", "items", "status", "runId", "claimExpiresAt",
+        "createdAt", "updatedAt",
+    )  # fmt: skip
+    shown = {field: bundle[field] for field in public if field in bundle}
+    if names and "claimedBy" in bundle:
+        shown["claimedByName"] = bundle.get("claimedByName")
     shown["claimable"] = claimable(bundle, now)
     if bundle["status"] == "RESERVED":
         shown["secondsLeft"] = max(0, bundle["claimExpiresAt"] - now)

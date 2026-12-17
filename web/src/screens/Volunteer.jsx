@@ -157,7 +157,10 @@ function Deliver({ run, act, action }) {
         </Notice>
       ) : (
         <form className="code" onSubmit={confirm}>
-          <label htmlFor="code">Give them the bundle. They tell you a 4-digit code.</label>
+          <label htmlFor="code">
+            {run.shelter.coordinatorName ? `Ask for ${run.shelter.coordinatorName} and hand over the bundle.` : "Give them the bundle."}{" "}
+            They tell you a 4-digit code.
+          </label>
           <input
             id="code"
             type="text"

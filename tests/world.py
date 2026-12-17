@@ -25,6 +25,19 @@ def claims_of(who, *roles):
     }
 
 
+def values(body):
+    """Every key and every text value anywhere in an answer."""
+    if isinstance(body, dict):
+        for key, value in body.items():
+            yield key
+            yield from values(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from values(value)
+    elif isinstance(body, str):
+        yield body
+
+
 @dataclass
 class Answer:
     status: int
@@ -39,15 +52,21 @@ class Answer:
 class World:
     def __init__(self, app):
         self.app = app
+        self.tokens = {}  # who: claims that are different for this person
+        self.secrets = set()  # the ids and emails of everyone who has sent a request
 
     def send(self, method, path, who, role, body=None, query=None):
         """A request by someone who is signed in. With the fixture `demo`: by the demo headers."""
         demo = config.demo_sign_in()
         headers = {"X-Demo-User": quote(who), "X-Demo-Role": role} if demo else {}
-        claims = None if demo else claims_of(who, role)
+        claims = None if demo else claims_of(who, role) | self.tokens.get(who, {})
         text = None if body is None else json.dumps(body)
         status, headers, answer = self.app.http(method, path, headers, text, query, claims)
-        return Answer(status, json.loads(answer), headers)
+        answer = Answer(status, json.loads(answer), headers)
+        if claims:  # in every test, for every request: people see names, never an id or an email
+            self.secrets.update((claims["sub"], claims["email"]))
+            assert self.secrets.isdisjoint(values(answer.body)), (method, path, answer)
+        return answer
 
     # ------------------------------------------------------------- people ---
 

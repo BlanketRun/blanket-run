@@ -259,3 +259,35 @@ differ. Only the tests of the local API use the demo headers.
 A request without a token never reaches our code, so API Gateway has to answer it in our shape and with the
 CORS header, or a browser hides the answer from the web app. Its docs say that most refusals fall back to
 `DEFAULT_4XX`, but for `UNAUTHORIZED` they do not say so. So that one has its own entry.
+
+### Names for people, ids for the rules
+
+The rules compare ids, so two people called Ravi are still two people. Answers show names only. The name comes
+from the token: `name`, or else the part of the email before the @. It is copied onto the need and the run
+when they are made, like the place names.
+
+It is also written on the bundle, next to `claimedBy`, because the organiser's screen shows who is coming to
+pick it up. The condition of the claim did not change. And the run keeps the name of the shelter's
+coordinator: at the door, a volunteer has to know whom to ask for the code.
+
+The helper of the tests checks every answer of every request: it may not hold the id or the email of anyone.
+
+### Who sees names
+
+One rule for the whole API: **coordinators and organisers see names, a volunteer sees them on their own runs,
+and nobody sees them on the live board.**
+
+Limiting only the audit trail would have been worth nothing. `GET /bundles` and `GET /runs/{runId}` are open
+to everyone who is signed in, and they said who claimed what as well. So there the names are left out for
+volunteers and donors.
+
+### A name is for reading, not for deciding
+
+By default, Cognito lets a signed-in person change their own `name` through its API (our app has no button for
+it). So no rule looks at a name, and the audit trail also keeps the account id in the table. To close it,
+set `WriteAttributes` on the app client; we left the client as it was.
+
+### Old rows have no names
+
+After an update, the needs, bundles and runs of the demo are still in the tables. They are shown without a
+name, not with an error.

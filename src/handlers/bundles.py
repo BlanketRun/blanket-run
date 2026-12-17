@@ -7,21 +7,23 @@ def stock(request):
     status = request.query.get("status", "ALL").upper()
     if status not in (*bundles.STATUSES, "ALL"):
         raise validate.bad(f"status must be ALL or one of: {', '.join(bundles.STATUSES)}.")
-    return {"bundles": [bundles.view(bundle) for bundle in bundles.listing(status)]}
+    names = request.user.sees_names
+    return {"bundles": [bundles.view(bundle, names) for bundle in bundles.listing(status)]}
 
 
 def log_bundle(request):
-    return {"bundle": bundles.view(bundles.create(request.user.id, request.body))}
+    return {"bundle": bundles.view(bundles.create(request.user, request.body))}
 
 
 def one(request):
-    return {"bundle": bundles.view(bundles.require(request.path["bundleId"]))}
+    bundle = bundles.require(request.path["bundleId"])
+    return {"bundle": bundles.view(bundle, request.user.sees_names)}
 
 
 handler = web.serve(
     {
-        "GET /bundles": (stock, None),
+        "GET /bundles": (stock,),
         "POST /bundles": (log_bundle, "organiser"),
-        "GET /bundles/{bundleId}": (one, None),
+        "GET /bundles/{bundleId}": (one,),
     }
 )

@@ -5,7 +5,7 @@ import json
 import cfn
 import pytest
 from conftest import APP, TEMPLATE
-from world import MIDDLE, claims_of
+from world import MIDDLE, claims_of, values
 
 # The API as it was agreed. Written out by hand, so a route cannot disappear by accident.
 AGREED = {
@@ -64,7 +64,7 @@ def test_header_names_may_be_in_any_case_and_names_in_any_language(world):
     headers = {"x-demo-user": "%E0%A4%B0%E0%A4%B5%E0%A4%BF", "x-demo-role": "volunteer"}
     body = json.dumps({"needId": need["needId"], "bundleId": bundle["bundleId"]})
     status, _, answer = APP.http("POST", "/claims", headers, body)
-    assert status == 200 and json.loads(answer)["run"]["volunteerId"] == "रवि"
+    assert status == 200 and json.loads(answer)["run"]["volunteerName"] == "रवि"
 
 
 @pytest.mark.parametrize(
@@ -78,6 +78,8 @@ def test_header_names_may_be_in_any_case_and_names_in_any_language(world):
         ("GET", "/runs/suggested", "donor"),
         ("POST", "/runs/x/deliver", "coordinator"),
         ("POST", "/runs/x/otp", "volunteer"),
+        ("GET", "/audit/bundle/x", "donor"),
+        ("GET", "/audit/need/x", "volunteer"),
     ],
 )
 def test_the_wrong_role_is_refused(world, method, path, role):
@@ -118,17 +120,17 @@ def test_bad_questions_are_refused(world, path, query):
     assert world.send("GET", path, "ravi", "volunteer", query=query).code == "BAD_INPUT"
 
 
-def test_the_trail_can_be_read_through_the_api(world):
+@pytest.mark.parametrize("role", ["coordinator", "organiser"])
+def test_the_trail_can_be_read_through_the_api(world, role):
     need = world.need()
     run = world.carrying("ravi", need)
-    trail = world.send("GET", f"/audit/bundle/{run['bundleId']}", "x", "donor").body["entries"]
+    trail = world.send("GET", f"/audit/bundle/{run['bundleId']}", "x", role).body["entries"]
     assert [row["action"] for row in trail] == ["LOGGED", "CLAIMED", "PICKED_UP"]
-    assert trail[1]["by"] == "ravi" and trail[1]["at"] <= trail[2]["at"]
+    assert trail[1]["by"] == "Name of ravi" and trail[1]["at"] <= trail[2]["at"]
     assert (
-        world.send("GET", f"/audit/need/{need['needId']}", "x", "donor").body["entries"][0]["action"]
-        == "POSTED"
+        world.send("GET", f"/audit/need/{need['needId']}", "x", role).body["entries"][0]["action"] == "POSTED"
     )
-    assert world.send("GET", "/audit/run/1", "x", "donor").code == "BAD_INPUT"
+    assert world.send("GET", "/audit/run/1", "x", role).code == "BAD_INPUT"
 
 
 def test_lists_can_be_filtered(world):
@@ -145,21 +147,9 @@ def test_lists_can_be_filtered(world):
 # ----------------------------------------------------------- the code stays secret ---
 
 
-def values(body):
-    """Every key and every text value anywhere in an answer."""
-    if isinstance(body, dict):
-        for key, value in body.items():
-            yield key
-            yield from values(value)
-    elif isinstance(body, list):
-        for value in body:
-            yield from values(value)
-    elif isinstance(body, str):
-        yield body
-
-
 def test_no_answer_to_a_volunteer_ever_holds_the_code(world):
-    """A whole evening, with every request a volunteer can make. The code is in none of the answers."""
+    """A whole evening, with every request a volunteer can make. The code is in none of the answers,
+    and not in the audit trail that coordinators and organisers read."""
     first, second = world.need({"blanket": 40}, name="First"), world.need(at=MIDDLE, name="Second")
     bundle = world.bundle()
     answers = [world.claim("ravi", bundle, first)]
@@ -174,6 +164,8 @@ def test_no_answer_to_a_volunteer_ever_holds_the_code(world):
                     f"/audit/bundle/{bundle['bundleId']}", f"/audit/need/{second['needId']}",
                     f"/needs/{first['needId']}/incoming"):  # fmt: skip
             answers.append(world.send("GET", get, "ravi", "volunteer"))
+        for trail in (f"/audit/bundle/{bundle['bundleId']}", f"/audit/need/{second['needId']}"):
+            answers.append(world.send("GET", trail, "omar", "organiser"))
 
     answers.append(world.claim("meena", bundle, first))
     look()
@@ -190,7 +182,7 @@ def test_no_answer_to_a_volunteer_ever_holds_the_code(world):
     answers.append(world.deliver("ravi", run, final))
     look()
 
-    assert len(codes) == 3 and len(answers) == 54
+    assert len(codes) == 3 and len(answers) == 62
     for answer in answers:
         seen = set(values(answer.body))
         assert not seen & codes and not {"otp", "otpAttempts"} & seen, answer
@@ -200,7 +192,7 @@ def test_the_live_board_shows_runs_but_not_who_does_them(world):
     world.carrying("ravi", world.need())
     (run,) = world.send("GET", "/runs/active", "x", "donor").body["runs"]
     assert run["status"] == "IN_TRANSIT" and run["shelter"]["name"] == "Shelter"
-    assert "ravi" not in set(values(run))
+    assert not [value for value in values(run) if "ravi" in value or "asha" in value]
 
 
 def test_the_countdown_comes_from_the_server(world, travel):

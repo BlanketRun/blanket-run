@@ -66,8 +66,8 @@ GOOD = {
     "claims": {
         "answers": {"200": 1, "409 BUNDLE_TAKEN": 99},
         "audit": {"LOGGED": 1, "CLAIMED": 1, "CLAIM_REJECTED": 99},
-        "winner": {"volunteerId": "ravi"},
-        "bundle": {"claimedBy": "ravi"},
+        "winner": {"who": "ravi", "run": {"runId": "run-1"}},
+        "bundle": {"runId": "run-1", "claimedByName": "ravi"},
     },
     "codes": {
         "answers": {"200": 10},
@@ -90,7 +90,8 @@ def test_the_judge_says_yes_to_a_perfect_result():
         ("claims", "answers", {"409 BUNDLE_TAKEN": 100}),
         ("claims", "audit", {"CLAIMED": 2, "CLAIM_REJECTED": 98}),
         ("claims", "audit", {"CLAIMED": 1, "CLAIM_REJECTED": 100}),
-        ("claims", "bundle", {"claimedBy": "meena"}),
+        ("claims", "bundle", {"runId": "run-1", "claimedByName": "meena"}),
+        ("claims", "bundle", {"runId": "run-2", "claimedByName": "ravi"}),
         ("claims", "winner", None),
         ("codes", "answers", {"200": 9, "503 BUSY": 1}),
         ("codes", "firstTime", 2),

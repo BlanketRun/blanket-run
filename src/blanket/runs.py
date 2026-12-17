@@ -23,7 +23,8 @@ def new(volunteer, bundle, need):
         "runId": ids.new("run"),
         "bundleId": bundle["bundleId"],
         "needId": need["needId"],
-        "volunteerId": volunteer,
+        "volunteerId": volunteer.id,
+        "volunteerName": volunteer.name,
         "status": "CLAIMED",
         "items": bundle["items"],
         "dropPoint": {"name": bundle["dropPointName"], "lat": bundle["lat"], "lng": bundle["lng"]},
@@ -38,7 +39,13 @@ def new(volunteer, bundle, need):
 
 
 def shelter_of(need):
-    return {"name": need["shelterName"], "lat": need["lat"], "lng": need["lng"]}
+    """Where to go, and who has the code there."""
+    return {
+        "name": need["shelterName"],
+        "lat": need["lat"],
+        "lng": need["lng"],
+        "coordinatorName": need.get("coordinatorName"),
+    }
 
 
 def require(run_id):
@@ -50,7 +57,7 @@ def require(run_id):
 
 def require_mine(run_id, volunteer):
     run = require(run_id)
-    if run["volunteerId"] != volunteer:
+    if run["volunteerId"] != volunteer.id:
         raise ApiError(403, "NOT_YOUR_RUN", "This run belongs to another volunteer.")
     return run
 
@@ -61,7 +68,7 @@ def require_mine(run_id, volunteer):
 def mine(volunteer):
     """My runs, newest first. The index can be a moment behind, so active runs are read again
     from the table: a reroute must never be hidden."""
-    listed = db.query("Runs", "volunteerId", volunteer, index="byVolunteer", newest_first=True, limit=50)
+    listed = db.query("Runs", "volunteerId", volunteer.id, index="byVolunteer", newest_first=True, limit=50)
     active = [run["runId"] for run in listed if run["status"] in ACTIVE]
     fresh = {run["runId"]: run for run in db.get_many("Runs", "runId", active)}
     found = [fresh.get(run["runId"], run) for run in listed]
@@ -101,10 +108,11 @@ def expired(run):
 
 
 def view(run):
-    """What anyone may see. The code is left out on purpose: this is a list of what to show,
-    so a new field stays hidden until someone adds it here."""
+    """For the volunteer of this run, and for coordinators and organisers. The code and the id of the
+    volunteer are left out on purpose: this is a list of what to show, so a new field stays hidden
+    until someone adds it here."""
     public = (
-        "runId", "bundleId", "needId", "volunteerId", "status", "items", "dropPoint", "shelter",
+        "runId", "bundleId", "needId", "volunteerName", "status", "items", "dropPoint", "shelter",
         "claimExpiresAt", "rerouteCount", "reroutedFrom", "endReason",
         "createdAt", "updatedAt", "pickedUpAt", "deliveredAt",
     )  # fmt: skip
@@ -118,8 +126,10 @@ def view(run):
 
 
 def view_for_board(run):
-    """For the live board: everyone sees the run, not who is doing it."""
-    return {key: value for key, value in view(run).items() if key != "volunteerId"}
+    """For the live board: everyone sees the run, but nobody's name."""
+    shown = {key: value for key, value in view(run).items() if key != "volunteerName"}
+    place = {key: run["shelter"][key] for key in ("name", "lat", "lng")}
+    return shown | {"shelter": place}
 
 
 def view_for_coordinator(run):
@@ -272,7 +282,8 @@ def put_back_in_stock(run, at):
     return db.update(
         "Bundles",
         {"bundleId": run["bundleId"]},
-        "SET #status = :available, #updatedAt = :at REMOVE #claimedBy, #claimExpiresAt, #runId",
+        "SET #status = :available, #updatedAt = :at "
+        "REMOVE #claimedBy, #claimedByName, #claimExpiresAt, #runId",
         "#runId = :run AND #status = :held",
         {
             ":available": "AVAILABLE",

@@ -49,7 +49,7 @@ def test_no_policy_allows_more_than_the_code_uses(world, iam, travel, monkeypatc
     world.deliver("x", done := world.carrying("x", last), world.code(done))
     world.mine("ravi"), world.suggested(), world.send("GET", "/runs/active", "x", "donor")
     world.send("GET", f"/runs/{done['runId']}", "x", "donor")
-    world.send("GET", f"/audit/bundle/{done['bundleId']}", "x", "donor")
+    world.send("GET", f"/audit/bundle/{done['bundleId']}", "o", "organiser")
 
     # An event that gets lost is sent again by GET /runs/mine.
     lost = world.need()

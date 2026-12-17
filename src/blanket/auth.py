@@ -21,10 +21,19 @@ GROUPS = {
 }
 
 
+# They work with the volunteers, so they may see who has a bundle and who is on the way.
+SEE_NAMES = ("coordinator", "organiser")
+
+
 @dataclass(frozen=True)
 class User:
-    id: str
+    id: str  # what the rules compare. Never in an answer
+    name: str  # what other people see
     roles: frozenset
+
+    @property
+    def sees_names(self):
+        return not self.roles.isdisjoint(SEE_NAMES)
 
 
 def identify(event):
@@ -38,7 +47,7 @@ def _from_headers(event):
     role = (headers.get("x-demo-role") or "").strip().lower()
     if not re.fullmatch(r"[^\x00-\x1f\x7f]{1,60}", name) or role not in GROUPS.values():
         raise _nobody()
-    return User(name, frozenset([role]))
+    return User(name, name, frozenset([role]))
 
 
 def _from_token(event):
@@ -47,7 +56,18 @@ def _from_token(event):
     if not claims.get("sub"):
         raise _nobody()
     groups = re.split(r"[\s,\[\]]+", claims.get("cognito:groups") or "")
-    return User(claims["sub"], frozenset(GROUPS[group] for group in groups if group in GROUPS))
+    roles = frozenset(GROUPS[group] for group in groups if group in GROUPS)
+    return User(claims["sub"], _name(claims), roles)
+
+
+def _name(claims):
+    """The name, or else the part of the email before the @. Never a whole email address, not even
+    if someone was invited with their email as their name."""
+    for claim in ("name", "email"):
+        name = " ".join((claims.get(claim) or "").split("@")[0].split())
+        if name:
+            return name[:60]
+    return "Someone"
 
 
 def _nobody():

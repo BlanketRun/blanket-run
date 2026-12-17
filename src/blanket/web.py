@@ -34,15 +34,17 @@ class Request:
 
 
 def serve(routes):
-    """A Lambda handler for {"POST /claims": (function, role)}. Role None means any signed-in user."""
+    """A Lambda handler for {"POST /claims": (function, roles)}. With no roles, any signed-in person
+    may call it."""
 
     def handler(event, context=None):
         route = f"{event['httpMethod']} {event['resource']}"
         try:
-            do, role = routes[route]
+            do, *roles = routes[route]
             user = auth.identify(event)
-            if role and role not in user.roles:
-                raise ApiError(403, "WRONG_ROLE", f"Only a {role} can do that.")
+            if roles and user.roles.isdisjoint(roles):
+                who = " or ".join(f"{'an' if role == 'organiser' else 'a'} {role}" for role in roles)
+                raise ApiError(403, "WRONG_ROLE", f"Only {who} can do that.")
             status, body = 200, do(Request(event, user))
         except ApiError as error:
             status, body = error.status, error.body()

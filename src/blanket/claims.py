@@ -28,12 +28,12 @@ def claim(volunteer, bundle_id, need_id):
     # a run on the list must always be able to read it.
     try:
         db.write(db.put_new("Runs", run, "runId"))
-        listed = _put_on_the_list(run)
+        listed = _put_on_the_list(volunteer, run)
     except Exception:
-        _give_back(run)
+        _give_back(volunteer, run)
         raise
     if not listed:
-        _give_back(run)
+        _give_back(volunteer, run)
         raise _reject(volunteer, bundle_id, needs.not_open(needs.require(need_id)), skip_need=need_id)
 
     if before.get("status") == "RESERVED":
@@ -53,14 +53,15 @@ def _reserve(run):
             db.update(
                 "Bundles",
                 {"bundleId": run["bundleId"]},
-                "SET #status = :reserved, #claimedBy = :volunteer, #claimExpiresAt = :expires, "
-                "#runId = :run, #updatedAt = :at",
+                "SET #status = :reserved, #claimedBy = :volunteer, #claimedByName = :name, "
+                "#claimExpiresAt = :expires, #runId = :run, #updatedAt = :at",
                 "#status = :available OR (#status = :reserved AND #claimExpiresAt < :now)",
                 {
                     ":available": "AVAILABLE",
                     ":reserved": "RESERVED",
                     ":now": clock.now(),
                     ":volunteer": run["volunteerId"],
+                    ":name": run["volunteerName"],
                     ":expires": run["claimExpiresAt"],
                     ":run": run["runId"],
                     ":at": run["createdAt"],
@@ -75,7 +76,7 @@ def _reserve(run):
         return None
 
 
-def _put_on_the_list(run):
+def _put_on_the_list(volunteer, run):
     """Add the run to need.incoming, only while the need is open. False if it is not."""
     for _ in db.attempts():
         try:
@@ -89,11 +90,9 @@ def _put_on_the_list(run):
                     run=run["runId"],
                 ),
                 audit.bundle_row(
-                    run["bundleId"], "CLAIMED", run["volunteerId"], runId=run["runId"], needId=run["needId"]
+                    run["bundleId"], "CLAIMED", volunteer, runId=run["runId"], needId=run["needId"]
                 ),
-                audit.need_row(
-                    run["needId"], "RUN_ADDED", run["volunteerId"], runId=run["runId"], items=run["items"]
-                ),
+                audit.need_row(run["needId"], "RUN_ADDED", volunteer, runId=run["runId"], items=run["items"]),
             )
             return True
         except db.Refused:
@@ -101,7 +100,7 @@ def _put_on_the_list(run):
                 return False
 
 
-def _give_back(run):
+def _give_back(volunteer, run):
     """The bundle was ours but the claim could not be completed. If this fails too, the bundle
     frees itself when the 20 minutes are over."""
     try:
@@ -112,7 +111,7 @@ def _give_back(run):
                     db.write(runs.put_back_in_stock(run, clock.iso()))
                 elif saved["status"] == "CLAIMED":
                     on_list = run["runId"] in needs.require(saved["needId"])["incoming"]
-                    runs.leave(saved, "CANCELLED", "CLAIM_UNDONE", run["volunteerId"], on_list=on_list)
+                    runs.leave(saved, "CANCELLED", "CLAIM_UNDONE", volunteer, on_list=on_list)
                 return
             except db.Refused:
                 continue
@@ -129,7 +128,7 @@ def _close_old_run(run_id):
 
 
 def _taken(volunteer, bundle_id):
-    if bundles.require(bundle_id).get("claimedBy") == volunteer:
+    if bundles.require(bundle_id).get("claimedBy") == volunteer.id:
         return ApiError(409, "BUNDLE_TAKEN", "You already have this bundle. Look under your runs.")
     return ApiError(409, "BUNDLE_TAKEN", "Someone else took this bundle first.")
 

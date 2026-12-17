@@ -91,7 +91,7 @@ function Bundle({ bundle, group }) {
       <b>{itemsText(bundle.items)}</b>
       <span>{bundle.dropPointName}</span>
       {group === "claimed" && <Waiting bundle={bundle} />}
-      {group === "road" && <span>Left at {timeText(bundle.updatedAt)} with {bundle.claimedBy}</span>}
+      {group === "road" && <span>Left at {timeText(bundle.updatedAt)} with {bundle.claimedByName ?? "a volunteer"}</span>}
       {group === "delivered" && <span>Arrived at {timeText(bundle.updatedAt)}</span>}
     </li>
   );
@@ -101,7 +101,7 @@ function Waiting({ bundle }) {
   const left = secondsLeftNow(bundle.secondsLeft, bundle.receivedAt, useNow());
   return (
     <span>
-      {bundle.claimedBy} has {minutesText(left)} left to pick it up
+      {bundle.claimedByName ?? "A volunteer"} has {minutesText(left)} left to pick it up
     </span>
   );
 }
