@@ -317,3 +317,22 @@ show them. `--ask-password` is also the way out for someone who forgot theirs: t
 the app yet, and a new account would lose their runs and needs.
 
 The demo accounts are at `example.com`, which belongs to nobody, so no email can reach a stranger.
+
+### The pass rule for the proof on a signed-in API (fixed before the first run)
+
+The rule of 17 December stays as it is. Two things are added for a deployed stack:
+
+- The 100 volunteers are 100 accounts, each signed in with its own token. They are made for this run and
+  deleted at the end, also if the run fails half way.
+- "The bundle is held by the volunteer who got the `200`" is checked by the run id and the name on the bundle,
+  because no answer shows the id of a person any more.
+
+4. The API is closed. Every route of `template.yaml` is asked in three ways by someone who is not signed in:
+   - without a token, with only the demo headers, and with a token we made ourselves. Every one of these
+     requests is refused with 401 or 403, and the answer comes from API Gateway, not from our code
+   - without a token the refusal is exactly `401 SIGN_IN`, as JSON and with the CORS header, so the web app
+     can read it
+   - the browser's first question (`OPTIONS`) needs no token: 200 on every path, and it allows the header
+     `Authorization`
+
+The local API has demo sign-in, so there part 4 is not asked.
