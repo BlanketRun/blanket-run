@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { session } from "./session.js";
+
 /**
  * Loads something, and again every few seconds.
  *
@@ -45,11 +47,13 @@ export function useLive(load, key = "", every = 4000) {
     again();
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("online", wake);
+    const forgetSession = session.subscribe(wake); // signed in again: do not wait for the next round
     return () => {
       stopped = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
+      forgetSession();
     };
   }, [on, key, every, refresh]);
 

@@ -355,3 +355,53 @@ for free, and 0.015 dollars for each person after that.
 The tests run the seed and the proof against moto's Cognito, which signs real tokens, and a small gateway of our
 own that checks them. So they show that the tools work, not that AWS agrees. One thing moto is stricter about
 than Cognito: it stumbles when several threads make accounts at once, so there the calls wait for each other.
+
+### The library for signing in: `amazon-cognito-identity-js`, version 10.0.3 exactly
+
+Two libraries by AWS can do this without Cognito's own sign-in page. On 18 December 2026 we compared them:
+
+| | `amazon-cognito-identity-js` 10.0.3 | `aws-amplify` 6.22.3 |
+|---|---|---|
+| Comes with | 13 packages, 4 MB | 96 packages, 101 MB |
+| In the page, compressed | 25 kB | 37 kB |
+| Age | rewritten, [announced by AWS on 14 December 2026](https://aws.amazon.com/about-aws/whats-new/2026/12/cognito-js-sdk-v10/) | years of use |
+
+Both did the same against a stand-in for Cognito that checks the password proof (SRP): the same answers, the
+same calls, and 800 of 800 sign-ins each. We took the small one. AWS made it for exactly this, it renews a
+token some minutes before its end by itself, and it keeps the old one if that fails.
+
+The risk is its age, so the version is pinned without a `^`. The way out is short: Amplify has the same method
+names, and only `web/src/session.js` knows the library.
+
+### The page waits under the sign-in screen
+
+When a sign-in runs out, the page is not removed. It stays underneath, cannot be touched, and is still there
+after signing in again, with a half-filled form and the same scroll position. If someone else signs in there, they get a new
+page. A request that was waiting is never sent in the name of another person.
+
+A 401 means that nothing was done, so the app renews the token once and sends the request again, also a POST.
+No connection is not a 401: then nobody is signed out.
+
+### Each browser tab is still its own person
+
+Three windows can show three roles, as before. A new tab starts with whoever signed in last. Signing out
+also closes other tabs with that same sign-in, and nobody else's.
+
+The library can sync tabs by itself, but that is made for tabs that share one person. With one person per tab it made
+Ravi's tab look signed out for a second when Omar signed in next door. Only a test in a real browser with three windows
+showed it. So the sync is off, and `storageOfThisTab` does the one thing we need.
+
+### A page without its user pool does not offer the demo
+
+If the API is not on this computer and the user pool is missing from the settings, the page says which setting is
+missing. Otherwise a forgotten setting would show the role picker on the public page, and every request would fail.
+
+### The screen for "no role" has one button
+
+It says "Your account has no role yet. Ask an organiser." and nothing else, but there is a button to sign
+out. Without it, someone who used the wrong account would be stuck.
+
+### Donors see the live board
+
+The user pool has a group for donors, but the app has no screen for them. They see the live board, which the API
+already allowed.

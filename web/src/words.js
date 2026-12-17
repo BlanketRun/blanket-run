@@ -21,7 +21,20 @@ export function itemsText(items) {
 export const URGENCIES = ["low", "medium", "high", "critical"];
 export const URGENCY_WORD = { low: "Can wait", medium: "Needed", high: "Urgent", critical: "Critical" };
 
-export const ROLE_WORD = { coordinator: "Coordinator", organiser: "Organiser", volunteer: "Volunteer" };
+export const ROLE_WORD = {
+  coordinator: "Coordinator",
+  organiser: "Organiser",
+  volunteer: "Volunteer",
+  donor: "Donor",
+};
+
+/** What each role does, as the person would say it. */
+export const ROLE_ABOUT = {
+  volunteer: ["I can carry a bundle", "Pick up blankets and take them to a shelter."],
+  coordinator: ["I run a shelter", "Say what is missing tonight, and see who is bringing it."],
+  organiser: ["I collect donations", "Log what you have at your drop point."],
+  donor: ["I gave something", "See where blankets are needed tonight."],
+};
 
 /** "9:40 pm" if it is close, then "tomorrow 11:00 am", or "19 Dec, 7:00 am" */
 export function timeText(iso, now = new Date()) {

@@ -13,6 +13,21 @@ export function TextField({ label, value, onChange, ...rest }) {
   );
 }
 
+/** A password that can be shown: it is hard to type blind, outdoors and with cold fingers. */
+export function PasswordField({ label, ...rest }) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} type={shown ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} {...rest} />
+      <button type="button" className="link" aria-controls={id} onClick={() => setShown(!shown)}>
+        {shown ? "Hide the password" : "Show the password"}
+      </button>
+    </div>
+  );
+}
+
 /** How many of each item. Buttons for cold fingers, and the number can also be typed. */
 export function ItemsField({ label, items, onChange }) {
   const set = (kind, count) => onChange({ ...items, [kind]: Math.min(10_000, Math.max(0, count || 0)) });

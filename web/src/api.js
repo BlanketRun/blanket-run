@@ -1,8 +1,5 @@
-import { authHeaders } from "./session.js";
-
-// Set VITE_API_URL before "npm run build". While developing, the local API is the default.
-const BASE = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "")).replace(/\/$/, "");
-export const hasApi = BASE !== "";
+import { session, SignedOut } from "./session.js";
+import { settings } from "./settings.js";
 
 /** An answer that is not a success. `message` is written for people; `body` holds the rest. */
 export class ApiProblem extends Error {
@@ -16,13 +13,16 @@ export class ApiProblem extends Error {
 export async function api(method, path, body) {
   let answer;
   try {
-    answer = await fetch(BASE + path, {
-      method,
-      headers: { ...authHeaders(), ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch {
+    answer = await session.send((whoIAm) =>
+      fetch(settings.api + path, {
+        method,
+        headers: { ...whoIAm, ...(body ? { "Content-Type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(20_000),
+      }),
+    );
+  } catch (problem) {
+    if (problem instanceof SignedOut) throw new ApiProblem("SIGNED_OUT", problem.message);
     throw new ApiProblem("OFFLINE", "No connection. Check your signal and try again.");
   }
   const data = await answer.json().catch(() => ({}));

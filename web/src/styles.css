@@ -33,12 +33,23 @@
 body {
   margin: 0;
   color: var(--wool);
+  -webkit-text-size-adjust: 100%;
+}
+body,
+.over {
   /* a hint of woven threads */
   background:
     repeating-linear-gradient(0deg, rgb(248 240 222 / 0.025) 0 1px, transparent 1px 4px),
     repeating-linear-gradient(90deg, rgb(248 240 222 / 0.025) 0 1px, transparent 1px 4px),
     var(--indigo);
-  -webkit-text-size-adjust: 100%;
+}
+/* The sign-in screen on top of a page that waits. */
+.over {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 h1,
@@ -82,10 +93,10 @@ b {
 /* ------------------------------------------------------------------- page --- */
 
 .top {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: var(--gap);
+  gap: 0.6rem var(--gap);
   padding: 0.7rem 1.25rem 0.6rem;
 }
 .top::before,
@@ -119,6 +130,8 @@ b {
 }
 .person {
   display: grid;
+  justify-self: end;
+  max-width: 100%;
   min-height: 48px;
   padding: 0.2rem 0;
   border: 0;
@@ -129,9 +142,33 @@ b {
   text-align: right;
   cursor: pointer;
 }
+.person b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .person span {
   color: var(--wool-dim);
   font-size: 0.85rem;
+}
+/* Names can be one long word. */
+.incoming-run span,
+.stock li span,
+.code label,
+.signin h1 {
+  overflow-wrap: anywhere;
+}
+.account {
+  grid-column: 1 / -1;
+  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 30rem;
+}
+.account .quiet {
+  flex: 1 1 12rem;
 }
 
 .page {
@@ -771,7 +808,8 @@ legend {
   grid-template-columns: repeat(3, 1fr);
 }
 .choices label,
-.roles label {
+.roles label,
+.roles button {
   display: grid;
   align-content: center;
   min-height: 60px;
@@ -814,8 +852,23 @@ legend {
   display: grid;
   gap: 0.6rem;
 }
-.roles label {
+.roles label,
+.roles button {
   padding: 0.85rem 1rem;
+}
+.roles button {
+  background: none;
+  color: var(--wool);
+  font: inherit;
+  text-align: left;
+}
+.roles button:active {
+  translate: 0 2px;
+}
+.problems {
+  display: grid;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
 }
 .roles b {
   font-size: 1.25rem;
