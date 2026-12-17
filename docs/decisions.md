@@ -291,3 +291,29 @@ set `WriteAttributes` on the app client; we left the client as it was.
 
 After an update, the needs, bundles and runs of the demo are still in the tables. They are shown without a
 name, not with an error.
+
+### The tools have their own way in
+
+`seed.py` and `prove.py` have no browser, so they cannot do the web app's sign-in (SRP, where the password
+never leaves the phone). The template has a second app client for them, `ToolsClient`. It only knows
+`ADMIN_USER_PASSWORD_AUTH`: that call needs the password **and** AWS credentials of our account, so a web page
+cannot use it. The web app's client did not change.
+
+### Invitations ask for an email by name
+
+Cognito's default for an invitation is an SMS. Our accounts have no phone number, so nobody would ever hear
+from us. `invite.py` asks for email. Running it again for someone who never signed in sends the email again.
+
+### Emails are always in small letters
+
+For this user pool `Ravi@` and `ravi@` are two people. That is Cognito's default, and it can never be changed
+on a pool that exists. A phone likes to write the first letter as a capital. So the tools and the web app both
+turn an email into small letters before Cognito sees it.
+
+### Passwords are typed, never given as an option
+
+An option on the command line stays in the history of the shell. So `invite.py` asks for passwords and does not
+show them. `--ask-password` is also the way out for someone who forgot theirs: there is no "forgot password" in
+the app yet, and a new account would lose their runs and needs.
+
+The demo accounts are at `example.com`, which belongs to nobody, so no email can reach a stranger.

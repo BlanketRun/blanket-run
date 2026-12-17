@@ -510,6 +510,17 @@ Resources:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
 
+  # Only for tools/seed.py and tools/prove.py, which have no browser. To sign in through this client
+  # you need the password and also AWS credentials of this account, so a web page cannot use it.
+  ToolsClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_ADMIN_USER_PASSWORD_AUTH
+
   CoordinatorsGroup:
     Type: AWS::Cognito::UserPoolGroup
     Properties: { GroupName: coordinators, UserPoolId: !Ref UserPool }
@@ -523,11 +534,17 @@ Resources:
     Type: AWS::Cognito::UserPoolGroup
     Properties: { GroupName: donors, UserPoolId: !Ref UserPool }
 
+# The first three are for the web app. They are not secrets: every visitor's browser gets them.
 Outputs:
   ApiUrl:
-    Description: Give this to the web app (VITE_API_URL) and to tools/prove.py
+    Description: VITE_API_URL of the web app
     Value: !Sub "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
   UserPoolId:
+    Description: VITE_USER_POOL_ID of the web app
     Value: !Ref UserPool
   UserPoolClientId:
+    Description: VITE_USER_POOL_CLIENT_ID of the web app
     Value: !Ref UserPoolClient
+  ToolsClientId:
+    Description: The tools read this by themselves, with --stack
+    Value: !Ref ToolsClient

@@ -6,6 +6,7 @@ import cfn
 import dynamo_lint
 import pytest
 from books import DYNAMODB_LOCAL
+from cloud import Cloud
 from iam import Guard
 from local_app import LocalApp
 from moto import mock_aws
@@ -88,6 +89,12 @@ def demo(aws, monkeypatch):
 @pytest.fixture
 def world():
     return World(APP)
+
+
+@pytest.fixture
+def cloud(aws):
+    """The user pool of a deployed stack, with nobody in it yet."""
+    return Cloud(TEMPLATE)
 
 
 @pytest.fixture(autouse=True)
