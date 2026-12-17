@@ -56,8 +56,9 @@ was lost.
 
 ### Pickup checks three things in one transaction
 
-The bundle is still held by this run and the claim has not expired; the run is still CLAIMED; the
-run is listed in `need.incoming`. The last check closes a small hole: if the Lambda dies after it
+The bundle is still held by this run; the run is still CLAIMED; the run is listed in
+`need.incoming`. (That the 20 minutes are not over is checked just before. If someone took the
+bundle over, the first check refuses.) The last check closes a small hole: if the Lambda dies after it
 saved the run but before it listed it on the need, that run must not go on the road, because a
 reroute would never find it.
 
@@ -71,3 +72,45 @@ we read it.
 ### Python 3.12, not 3.13
 
 `sam build` needs the same Python version on the computer that builds. This one has 3.12.
+
+## 17 December 2026 - while writing the rules
+
+### A claim is refused only if the shelter has already received what is in the bundle
+
+It is not refused because someone else is on the way: they may never arrive. If both arrive, the
+first one fills the need and the reroute sends the second one on. The suggestions do count runs on
+the way, so the app does not offer two bundles for one gap.
+
+### Urgency counts 1, 2, 4, 8
+
+Low, medium, high, critical. Each step doubles. So one step of urgency is worth about half the
+distance, and a stale need (halved) counts like a need one step less urgent.
+
+### A delivery to a need that was closed a moment ago still counts
+
+For about a second, a run can still point to a need that has just closed. If the volunteer enters
+the right code in that second, the coordinator has handed it over, so the blankets are in the
+shelter. The count must say what is true.
+
+### Who is moved first in a reroute
+
+Runs that are already carrying a bundle, then the rest, oldest first. Cancelling a run that has not
+picked up yet costs nobody a trip.
+
+### A volunteer may also bring a bundle back without being asked
+
+Otherwise a bundle is stuck on the road for ever when the volunteer cannot finish.
+
+### When boto3 repeats our own write
+
+If the answer to a write is lost, boto3 sends it again. The repeat of a successful claim is refused,
+because the bundle is taken, by this very claim. So after a refusal we look at the run id on the
+bundle. If it is ours, we won.
+
+### How we test races
+
+moto does one thing at a time, so it cannot show a real race. Instead a test gives a request the old
+copy it would have read in a race (`stale`), or changes something right before its write
+(`just_before`). The write must then be refused. This proves the logic of the conditions. That
+DynamoDB checks a condition and writes in one step is a promise of AWS, and `tools/prove.py`
+against the deployed API is the test for it.
