@@ -29,7 +29,7 @@ nothing is written, and the code reads again.
 | **One winner per bundle** | A claim is one conditional update. The bundle must be free, or its claim must have run out. | `claims.py`, `_reserve` |
 | **20 minutes to pick up** | The time limit is part of that condition. A timer only tidies up, and cannot free a bundle that someone else holds by then. | `runs.py`, `expire` |
 | **A delivery counts once** | Run, bundle, the shelter's count, the delivery and the audit rows change in one transaction, or not at all. | `deliveries.py`, `_delivery` |
-| **Nobody drives to a full shelter** | A run gets on a need's list only while the need is open. When the need is full or closed, every run on the list is moved, cancelled or asked to come back. | `reroute.py` |
+| **No run is left heading to a full shelter** | A run gets on a need's list only while the need is open. When the need is full or closed, every run on the list is moved, cancelled or asked to come back. | `reroute.py` |
 | **The code proves the handover** | Only the coordinator who posted the need sees it. Five wrong tries lock it. | `deliveries.py`, `confirm` |
 
 All of these are in `src/blanket/`. Why things are the way they are is in [docs/decisions.md](docs/decisions.md).
@@ -184,7 +184,8 @@ proof against the local API, and a whole evening played in a browser with all th
 
 **Not checked: anything on real AWS.** Most likely to need a fix on the first deploy are things a
 simulation cannot show: permissions (the tests compare each policy with the calls the code makes, but that
-is our own check, not AWS), the timers, and the event bus.
+is our own check, not AWS), the timers, and the event bus. The Windows commands have not been tried on
+Windows either.
 
 **Not built yet**, with the place where each one plugs in:
 
@@ -225,6 +226,22 @@ The two design PDFs were not in the repository when this was built, so this list
 - **More fields on a need.** `shelterName`, `lat`, `lng` and `confirmedAt`. Without them there is no
   distance, and no way to tell that a need is old news.
 
+## What we chose where the plan was open
+
+Always the simplest option that keeps the five promises. The reasons are in [docs/decisions.md](docs/decisions.md).
+
+- A need that is full or closed never opens again. To ask for more, post a new one.
+- A claim is refused if the shelter has already *received* what is in the bundle. It is not refused
+  because someone else is on the way: they may never arrive.
+- After the 20 minutes a pickup is refused, even if nobody else came. Claim again.
+- In a reroute, runs that already carry a bundle are placed first.
+- The right code counts even if the need was closed a moment before: the blankets are in the shelter.
+- A volunteer may bring a bundle back without being asked.
+- Urgency counts 1, 2, 4 and 8. The distance is from the drop point to the shelter, plus the way to the
+  drop point if the volunteer shares their position.
+- A need without a time gets one, 12 hours from now. Without it, it would never show on the board.
+- Every success is a 200.
+
 ## The API
 
 Errors look like `{"error": {"code", "message"}}`. In demo mode, send `X-Demo-User` (a name) and
@@ -250,7 +267,7 @@ template.yaml      all of AWS: tables, API, Lambdas, one policy each, events, ti
 src/blanket/       the rules
 src/handlers/      one small file per Lambda
 tools/             local_api.py, seed.py, prove.py
-tests/             test_interleavings.py plays every order of two simultaneous requests
+tests/             test_interleavings.py mixes two requests at once, with up to two switches between them
 web/               React and Vite, plain CSS
 docs/              decisions with their reasons, and the results of the proof
 ```
