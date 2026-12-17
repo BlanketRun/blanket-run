@@ -1,0 +1,43 @@
+{
+  "passed": true,
+  "target": "local (simulated DynamoDB, one request at a time)",
+  "at": "2026-12-17T18:36:36+00:00",
+  "rule": {
+    "100 claims at once: exactly 1 x 200": true,
+    "100 claims at once: exactly 99 x 409 BUNDLE_TAKEN, and nothing else": true,
+    "audit trail: exactly 1 CLAIMED": true,
+    "audit trail: exactly 99 CLAIM_REJECTED": true,
+    "the bundle is held by the volunteer who got the 200": true,
+    "one code 10 times at once: 10 x 200": true,
+    "exactly 1 of them did the delivery, the rest were told it was done": true,
+    "the shelter's count went up once, by {'blanket': 20}": true,
+    "audit trails: exactly 1 delivery each": true
+  },
+  "claims": {
+    "answers": {
+      "409 BUNDLE_TAKEN": 99,
+      "200": 1
+    },
+    "audit": {
+      "LOGGED": 1,
+      "CLAIMED": 1,
+      "CLAIM_REJECTED": 99
+    },
+    "milliseconds": 2260
+  },
+  "codes": {
+    "answers": {
+      "200": 10
+    },
+    "firstTime": 1,
+    "delivered": {
+      "blanket": 20
+    },
+    "deliveryRows": {
+      "bundle": 1,
+      "need": 1
+    },
+    "milliseconds": 65
+  },
+  "sentAgain": {}
+}
