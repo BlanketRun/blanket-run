@@ -50,10 +50,17 @@ def require_mine(need_id, coordinator):
     return need
 
 
-def listing(status="OPEN", coordinator=None):
-    """Needs with this status (or ALL), the one that is due first on top."""
-    wanted = ("OPEN", "FILLED", "CLOSED") if status == "ALL" else (status,)
-    found = [need for s in wanted for need in db.query("Needs", "status", s, index="byStatus")]
+def listing(status="OPEN", coordinator=None, ended_limit=100):
+    """Open needs, the one that is due first on top. Full and closed ones pile up over a winter, so
+    only the latest of those are listed."""
+    found = []
+    if status in ("OPEN", "ALL"):
+        found += db.query("Needs", "status", "OPEN", index="byStatus")
+    for ended in ("FILLED", "CLOSED"):
+        if status in (ended, "ALL"):
+            found += db.query(
+                "Needs", "status", ended, index="byStatus", newest_first=True, limit=ended_limit
+            )
     return [need for need in found if coordinator in (None, need["coordinatorId"])]
 
 

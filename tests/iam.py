@@ -4,6 +4,7 @@ moto does not check permissions, so a missing one would only show up after a dep
 """
 
 import contextlib
+import threading
 from collections import defaultdict
 
 import cfn
@@ -13,7 +14,14 @@ class Guard:
     def __init__(self, template):
         self.allowed = {name: set(_allowed(p)) for name, p in cfn.functions(template).items()}
         self.used = defaultdict(set)
-        self.acting = []  # the Lambda that is running now; empty when a test looks at the tables itself
+        self._running = threading.local()
+
+    @property
+    def acting(self):
+        """The Lambda that runs in this thread; empty when a test looks at the tables itself."""
+        if not hasattr(self._running, "stack"):
+            self._running.stack = []
+        return self._running.stack
 
     @contextlib.contextmanager
     def acting_as(self, function):

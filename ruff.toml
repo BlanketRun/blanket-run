@@ -3,4 +3,5 @@ target-version = "py312"
 
 [lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
-ignore = ["SIM105"]  # a plain try/except is easier to read
+# A plain try/except or if/else is often easier to read.
+ignore = ["SIM105", "SIM108"]

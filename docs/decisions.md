@@ -115,6 +115,11 @@ copy it would have read in a race (`stale`), or changes something right before i
 DynamoDB checks a condition and writes in one step is a promise of AWS, and `tools/prove.py`
 against the deployed API is the test for it.
 
+Those are the races we thought of. For the others, `tests/interleave.py` runs two requests at the
+same time, stops each before every database call, and plays every order of those calls with up to two
+switches between them. After each order the books must balance (`tests/books.py`). They are checked
+before anyone's app looks again, because `GET /runs/mine` repairs lost events and would hide a mistake.
+
 ## 17 December 2026 - handlers, API and permissions
 
 ### Permissions are tested, because moto does not check them
