@@ -166,3 +166,33 @@ out and make the test easier than it looks.
 
 We ran it against two broken copies: one where a claim ignores that the bundle is taken, and one
 that writes a second delivery row. It failed both.
+
+## 17 December 2026 - the web app
+
+### The look: a blanket on the loom
+
+Each need is a strip of cloth. Woven means arrived, running stitches mean on the way, bare threads
+mean still missing. Four colours, each with one job: marigold for what to do and what is on the
+way, red for missing and urgent, green for arrived, indigo for the ground. Nothing is said by colour
+alone: every state also has its own pattern and its words. Dark ground and large type, because it is
+read outdoors at night.
+
+### The server's copy always wins
+
+After a claim, the run may be missing from the list for a moment. The app keeps it on screen until
+the server lists it. From then on only the server's copy is shown, because a local copy on top would
+hide a reroute. `web/src/logic.js` has this rule and `npm test` checks it.
+
+### A slow old answer must not cover a newer one
+
+The app numbers its requests and drops an answer that is older than the last one it asked for.
+
+### Each browser tab can be another person
+
+The role is kept per tab, so three windows can show three roles side by side in the demo.
+`?role=volunteer&name=Ravi` in the address signs in directly.
+
+### A list of areas instead of a map
+
+Without a map, a shelter's place comes from a short list of areas (`web/src/places.js`) or from the
+phone's own position. The map will replace the list.
