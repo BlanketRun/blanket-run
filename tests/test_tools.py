@@ -63,6 +63,7 @@ def test_requests_that_were_throttled_on_the_way_are_sent_again_and_counted(serv
 
 
 GOOD = {
+    "door": None,  # only a deployed stack is closed; see test_tools_signed_in.py
     "claims": {
         "answers": {"200": 1, "409 BUNDLE_TAKEN": 99},
         "audit": {"LOGGED": 1, "CLAIMED": 1, "CLAIM_REJECTED": 99},

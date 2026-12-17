@@ -69,10 +69,23 @@ class Accounts:
             )
         return answer["AuthenticationResult"]["IdToken"]
 
+    def emails(self, start):
+        """The emails of all accounts that start like this."""
+        pages = self.cognito.get_paginator("list_users").paginate(
+            UserPoolId=self.pool_id, Filter=f'email ^= "{start}"'
+        )
+        users = [user for page in pages for user in page["Users"]]
+        return [pair["Value"] for user in users for pair in user["Attributes"] if pair["Name"] == "email"]
+
     def delete(self, email):
         """Deleting an account that does not exist is fine."""
         with contextlib.suppress(self.cognito.exceptions.UserNotFoundException):
             self._call("admin_delete_user", email)
+
+
+def demo_headers(who, role):
+    """How someone signs in to the local API: they just say who they are. On AWS this opens nothing."""
+    return {"X-Demo-User": who, "X-Demo-Role": role}
 
 
 def _small(email):

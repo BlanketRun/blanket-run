@@ -336,3 +336,22 @@ The rule of 17 December stays as it is. Two things are added for a deployed stac
      `Authorization`
 
 The local API has demo sign-in, so there part 4 is not asked.
+
+### How the proof makes 100 people, and gets rid of them
+
+It creates 102 accounts (100 volunteers, a coordinator, an organiser) with random passwords that only exist in
+the memory of that run, and signs each of them in. No email is sent. At the end it deletes every account it
+may have made, not only those it knows about: an answer can get lost. This also happens when the run breaks
+or someone presses Ctrl+C. If the program is killed, nobody is left to delete them; then
+`--clean-up` does it. The addresses are at `proof.example.com`, which belongs to nobody, so the clean-up can
+never hit a real person.
+
+**What it costs.** On 18 December 2026 Cognito counted 10,000 active people per month for free, and an account that is
+created counts as one, so deleting it probably does not help. A run is 102. That is about 98 runs per month
+for free, and 0.015 dollars for each person after that.
+
+### The tools were only tested against a stand-in
+
+The tests run the seed and the proof against moto's Cognito, which signs real tokens, and a small gateway of our
+own that checks them. So they show that the tools work, not that AWS agrees. One thing moto is stricter about
+than Cognito: it stumbles when several threads make accounts at once, so there the calls wait for each other.

@@ -7,6 +7,7 @@ one way that matters here: it lets any client use any way to sign in. So Cloud c
 import gzip
 import importlib.resources
 import json
+import threading
 
 import accounts
 import boto3
@@ -19,6 +20,14 @@ from local_app import LocalApp
 class Cloud:
     def __init__(self, template):
         self.cognito = boto3.client("cognito-idp")
+        # The proof makes accounts in several threads. Cognito does not mind, moto does.
+        lock, real_call = threading.Lock(), self.cognito._make_api_call
+
+        def one_at_a_time(*call):
+            with lock:
+                return real_call(*call)
+
+        self.cognito._make_api_call = one_at_a_time
         (pool,) = cfn.resources(template, "AWS::Cognito::UserPool").values()
         self.pool_id = self.cognito.create_user_pool(PoolName="test", **pool)["UserPool"]["Id"]
         self.clients, self.flows = {}, {}
@@ -44,7 +53,8 @@ class Cloud:
     def people(self):
         """{email: (name, status, groups)} of everyone in the user pool."""
         found = {}
-        for user in self.cognito.list_users(UserPoolId=self.pool_id)["Users"]:
+        pages = self.cognito.get_paginator("list_users").paginate(UserPoolId=self.pool_id)
+        for user in [user for page in pages for user in page["Users"]]:  # 60 on a page
             about = {pair["Name"]: pair["Value"] for pair in user["Attributes"]}
             groups = self.cognito.admin_list_groups_for_user(
                 UserPoolId=self.pool_id, Username=user["Username"]

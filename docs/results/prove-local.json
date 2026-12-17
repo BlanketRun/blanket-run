@@ -1,7 +1,7 @@
 {
   "passed": true,
-  "target": "local (simulated DynamoDB, one request at a time)",
-  "at": "2026-12-17T18:36:36+00:00",
+  "target": "local (simulated DynamoDB, one request at a time), demo sign-in",
+  "at": "2026-12-17T21:27:41+00:00",
   "rule": {
     "100 claims at once: exactly 1 x 200": true,
     "100 claims at once: exactly 99 x 409 BUNDLE_TAKEN, and nothing else": true,
@@ -13,17 +13,18 @@
     "the shelter's count went up once, by {'blanket': 20}": true,
     "audit trails: exactly 1 delivery each": true
   },
+  "door": null,
   "claims": {
     "answers": {
-      "409 BUNDLE_TAKEN": 99,
-      "200": 1
+      "200": 1,
+      "409 BUNDLE_TAKEN": 99
     },
     "audit": {
       "LOGGED": 1,
       "CLAIMED": 1,
       "CLAIM_REJECTED": 99
     },
-    "milliseconds": 2260
+    "milliseconds": 2245
   },
   "codes": {
     "answers": {
@@ -37,7 +38,7 @@
       "bundle": 1,
       "need": 1
     },
-    "milliseconds": 65
+    "milliseconds": 61
   },
   "sentAgain": {}
 }
