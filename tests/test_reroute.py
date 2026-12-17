@@ -152,7 +152,7 @@ def test_the_new_shelter_closes_while_the_run_is_being_moved_to_it(world, just_b
     db_need = world.stored("Needs", closing)
     db.write(db.update("Needs", {"needId": closing["needId"]}, "SET #status = :c", None, {":c": "CLOSED"}))
     race = just_before("transact", "Needs", close_best)
-    outcome = reroute.reroute_need(closing["needId"])
+    outcome = world.event(closing)
 
     assert race["done"] and db_need["incoming"]
     assert outcome == {run["runId"]: "MOVED"}
@@ -161,7 +161,7 @@ def test_the_new_shelter_closes_while_the_run_is_being_moved_to_it(world, just_b
 
 
 @pytest.fixture
-def reroute_with_old_copies(monkeypatch):
+def reroute_with_old_copies(world, monkeypatch):
     """Run the reroute of a need as if it had read the need and the run before the last change."""
 
     def start(need, run):
@@ -172,7 +172,7 @@ def reroute_with_old_copies(monkeypatch):
             patch.setattr(
                 db, "get", lambda t, **k: needs_seen.pop() if needs_seen and t == "Needs" else get(t, **k)
             )
-            outcome = reroute.reroute_need(need["needId"])
+            outcome = world.event(need)
         assert not runs_seen and not needs_seen, "the old copies were not used"
         return outcome
 
@@ -213,7 +213,7 @@ def test_two_reroutes_of_the_same_run_at_once_move_it_once(
         world.close(need)
     old_need = world.stored("Needs", need)
     other = world.need(at=MIDDLE)
-    reroute.reroute_need(need["needId"])
+    world.event(need)
     assert world.stored("Runs", run)["needId"] == other["needId"]
     before = world.everything()
 
@@ -272,7 +272,7 @@ def test_the_same_event_twice_moves_a_run_once(world):
     run = world.carrying("ravi", need)
     world.close(need)
     before = world.everything()
-    assert reroute.reroute_need(need["needId"]) == {}
+    assert world.event(need) == {}
     assert world.everything() == before
     assert world.stored("Runs", run)["rerouteCount"] == 1
 
@@ -297,8 +297,8 @@ def test_an_open_need_is_never_rerouted(world):
     world.need(at=MIDDLE)
     world.carrying("ravi", need)
     before = world.everything()
-    assert reroute.reroute_need(need["needId"]) == {}
-    assert reroute.reroute_need("need-unknown") == {}
+    assert world.event(need) == {}
+    assert world.event({"needId": "need-unknown"}) == {}
     assert world.everything() == before
 
 

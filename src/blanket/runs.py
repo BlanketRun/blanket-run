@@ -108,11 +108,13 @@ def view(run):
         "claimExpiresAt", "rerouteCount", "reroutedFrom", "endReason",
         "createdAt", "updatedAt", "pickedUpAt", "deliveredAt",
     )  # fmt: skip
-    return {
-        **{field: run[field] for field in public if field in run},
-        "expired": expired(run),
-        "codeTriesLeft": MAX_WRONG_CODES - run["otpAttempts"],
-    }
+    shown = {field: run[field] for field in public if field in run}
+    shown["expired"] = expired(run)
+    shown["codeTriesLeft"] = MAX_WRONG_CODES - run["otpAttempts"]
+    if run["status"] == "CLAIMED":
+        # Counted here, so a phone with a wrong clock still shows the right countdown.
+        shown["secondsLeft"] = max(0, run["claimExpiresAt"] - clock.now())
+    return shown
 
 
 def view_for_board(run):

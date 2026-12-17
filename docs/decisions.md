@@ -114,3 +114,29 @@ copy it would have read in a race (`stale`), or changes something right before i
 (`just_before`). The write must then be refused. This proves the logic of the conditions. That
 DynamoDB checks a condition and writes in one step is a promise of AWS, and `tools/prove.py`
 against the deployed API is the test for it.
+
+## 17 December 2026 - handlers, API and permissions
+
+### Permissions are tested, because moto does not check them
+
+A missing permission would only show after a deploy. So the tests read the policies from
+template.yaml and refuse every call that the running Lambda's own policy does not allow. One more
+test goes the other way: a policy may not allow anything that the code never does.
+
+### A missing AuthMode setting means closed
+
+The demo headers are believed only if `AUTH_MODE` is exactly `demo`. Without the setting, the code
+wants checked claims, and nobody gets in.
+
+### Countdowns are counted by the server
+
+Answers carry `secondsLeft`. A phone with a wrong clock would otherwise show a wrong countdown.
+
+### The live board does not say who is on the road
+
+Everyone who is signed in sees the runs, but only the coordinator of the need sees the volunteer.
+
+### No DLQ for the reroute Lambda
+
+Lambda tries a failed event again twice. If it still fails, the volunteer's app sends the event
+again with its next look at `GET /runs/mine`. A queue for dead events would need someone to watch it.

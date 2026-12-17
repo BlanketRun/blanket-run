@@ -49,5 +49,9 @@ def claimable(bundle, now):
 
 
 def view(bundle):
+    now = clock.now()
     shown = {key: value for key, value in bundle.items() if key != "organiserId"}
-    return {**shown, "claimable": claimable(bundle, clock.now())}
+    shown["claimable"] = claimable(bundle, now)
+    if bundle["status"] == "RESERVED":
+        shown["secondsLeft"] = max(0, bundle["claimExpiresAt"] - now)
+    return shown

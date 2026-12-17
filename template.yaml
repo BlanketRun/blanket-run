@@ -4,7 +4,365 @@ Description: >
   Blanket Run - routes donated blankets and jackets from collection points to
   night shelters.
 
+Parameters:
+  AuthMode:
+    Type: String
+    AllowedValues: [demo, cognito]
+    Default: demo
+    Description: >
+      demo believes the headers X-Demo-User and X-Demo-Role, so anyone can be anyone.
+      cognito believes only signed-in users; first switch on the Auth block of the Api below.
+  ClaimTtlSeconds:
+    Type: Number
+    Default: 1200
+    MinValue: 30
+    MaxValue: 7200
+    Description: How long a claim lasts before pickup. 1200 is 20 minutes.
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: The web app's address, like https://example.com. The star allows any.
+
+Globals:
+  Api:
+    OpenApiVersion: 3.0.1 # without this, SAM adds an extra stage called "Stage"
+  Function:
+    # 3.13 works the same. It has to be the Python version on the computer that runs "sam build".
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 512
+    Timeout: 15
+    Tracing: Active # X-Ray
+    LoggingConfig:
+      LogGroup: !Ref Logs
+      LogFormat: JSON
+      ApplicationLogLevel: INFO
+    Environment:
+      Variables:
+        AUTH_MODE: !Ref AuthMode
+        CLAIM_TTL_SECONDS: !Ref ClaimTtlSeconds
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        EVENT_BUS_NAME: !Ref Bus
+        NEEDS_TABLE: !Ref NeedsTable
+        BUNDLES_TABLE: !Ref BundlesTable
+        RUNS_TABLE: !Ref RunsTable
+        DELIVERIES_TABLE: !Ref DeliveriesTable
+        AUDIT_TABLE: !Ref AuditTable
+
 Resources:
+
+  # ------------------------------------------------------------------- API ---
+
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: v1
+      TracingEnabled: true
+      Cors:
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowMethods: "'GET,POST,PATCH,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization,X-Demo-User,X-Demo-Role'"
+        MaxAge: "'600'"
+      MethodSettings:
+        # The 100-claim test sends 100 requests in one moment. A burst limit under 200 would
+        # throttle it here, before it reaches our code.
+        - ResourcePath: /*
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 300
+          ThrottlingRateLimit: 100
+      # API Gateway's own answers (throttled, unknown path) in the same shape as ours, and with
+      # the CORS header, or a browser would hide them from the web app.
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"$context.error.responseType","message":$context.error.messageString}}'
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"$context.error.responseType","message":$context.error.messageString}}'
+
+      # SIGN-IN IS PREPARED BUT SWITCHED OFF. To switch it on:
+      #   1. remove the "# " in front of the six lines that start with "Auth:"
+      #   2. deploy with AuthMode=cognito
+      #   3. create users in the UserPool and put each one in a group (coordinators, organisers, ...)
+      #   4. send the ID token in the Authorization header: web/src/session.js is the place for it
+      # Do both 1 and 2. With AuthMode=cognito alone, every request is answered with 401, because
+      # the code only believes claims that API Gateway has checked.
+      # Auth:
+      #   DefaultAuthorizer: SignedIn
+      #   AddDefaultAuthorizerToCorsPreflight: false
+      #   Authorizers:
+      #     SignedIn:
+      #       UserPoolArn: !GetAtt UserPool.Arn
+
+  # -------------------------------------------------------------- Functions ---
+  # One per area, each allowed to do only what its code does. tests/test_permissions.py checks both
+  # directions: no call without a permission, and no permission without a call.
+  # A transaction needs the permissions of the writes inside it.
+
+  NeedsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.needs.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt NeedsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${NeedsTable.Arn}/index/byStatus"
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt RunsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !GetAtt Bus.Arn
+      Events:
+        Board:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: /needs }
+        Post:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: /needs }
+        One:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: "/needs/{needId}" }
+        Change:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: patch, Path: "/needs/{needId}" }
+        Incoming:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: "/needs/{needId}/incoming" }
+
+  BundlesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.bundles.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${BundlesTable.Arn}/index/byStatus"
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+      Events:
+        Stock:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: /bundles }
+        Log:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: /bundles }
+        One:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: "/bundles/{bundleId}" }
+
+  RunsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.runs.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RunsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub "${RunsTable.Arn}/index/byVolunteer"
+                - !Sub "${RunsTable.Arn}/index/byStatus"
+                - !Sub "${BundlesTable.Arn}/index/byStatus"
+                - !Sub "${NeedsTable.Arn}/index/byStatus"
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt NeedsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !GetAtt Bus.Arn
+      Events:
+        Suggested:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: /runs/suggested }
+        Mine:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: /runs/mine }
+        Active:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: /runs/active }
+        One:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: "/runs/{runId}" }
+        Pickup:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: "/runs/{runId}/pickup" }
+        Release:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: "/runs/{runId}/release" }
+        Return:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: "/runs/{runId}/return" }
+
+  ClaimsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.claims.handler
+      Environment:
+        Variables:
+          EXPIRE_FUNCTION_ARN: !GetAtt ExpireClaimFunction.Arn
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
+          SCHEDULE_GROUP: !Ref ClaimTimers
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt NeedsTable.Arn
+                - !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RunsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub "${BundlesTable.Arn}/index/byStatus"
+                - !Sub "${NeedsTable.Arn}/index/byStatus"
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+            # Set the claim's timer, and hand it the role that may call ExpireClaimFunction.
+            - Effect: Allow
+              Action: scheduler:CreateSchedule
+              Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${ClaimTimers}/*"
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt SchedulerRole.Arn
+              Condition:
+                StringEquals: { "iam:PassedToService": scheduler.amazonaws.com }
+      Events:
+        Claim:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: /claims }
+
+  DeliveriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.deliveries.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt RunsTable.Arn
+                - !GetAtt NeedsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource:
+                - !GetAtt DeliveriesTable.Arn
+                - !GetAtt AuditTable.Arn
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !GetAtt Bus.Arn
+      Events:
+        Deliver:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: "/runs/{runId}/deliver" }
+        NewCode:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: "/runs/{runId}/otp" }
+
+  AuditFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.audit.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt AuditTable.Arn
+      Events:
+        History:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: get, Path: "/audit/{kind}/{id}" }
+
+  # Not on the API: called by the timer of one claim.
+  ExpireClaimFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.expire_claim.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt RunsTable.Arn
+                - !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt NeedsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+
+  # Not on the API: called by the event bus when a need is full or closed.
+  RerouteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.reroute.handler
+      Timeout: 60
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt NeedsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt RunsTable.Arn
+                - !GetAtt BundlesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub "${NeedsTable.Arn}/index/byStatus"
+                - !Sub "${BundlesTable.Arn}/index/byStatus"
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+      Events:
+        NeedChanged:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref Bus
+            Pattern:
+              source: [blanket-run]
+              detail-type: [NeedChanged]
+
+  # One place for all logs, kept for two weeks. Without this they are kept, and paid for, for ever.
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
 
   # ---------------------------------------------------------------- Tables ---
   # On-demand billing: no traffic, (almost) no cost. Only key attributes are
@@ -108,6 +466,27 @@ Resources:
     Properties:
       Name: !Sub "${AWS::StackName}-claims"
 
+  # The timers use this role to call ExpireClaimFunction, and nothing else.
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+      Policies:
+        - PolicyName: call-expire-claim
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt ExpireClaimFunction.Arn
+
   # -------------------------------------------------- Sign-in (not used yet) ---
   # Created now so accounts and groups can be prepared. See AuthMode.
 
@@ -146,6 +525,9 @@ Resources:
     Properties: { GroupName: donors, UserPoolId: !Ref UserPool }
 
 Outputs:
+  ApiUrl:
+    Description: Give this to the web app (VITE_API_URL) and to tools/prove.py
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
   UserPoolId:
     Value: !Ref UserPool
   UserPoolClientId:

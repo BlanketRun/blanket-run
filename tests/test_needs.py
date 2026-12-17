@@ -11,7 +11,7 @@ def test_a_need_shows_what_arrived_what_is_coming_and_what_is_missing(world):
     first = world.carrying("ravi", need, {"blanket": 20})
     world.deliver("ravi", first, world.code(first))
     world.claimed("meena", need, {"blanket": 15, "jacket": 10})
-    (seen,) = [n for n in _listed() if n["needId"] == need["needId"]]
+    (seen,) = [n for n in world.board() if n["needId"] == need["needId"]]
     assert seen["progress"] == {
         "blanket": {"asked": 50, "arrived": 20, "onTheWay": 15, "missing": 15},
         "jacket": {"asked": 10, "arrived": 0, "onTheWay": 10, "missing": 0},
@@ -19,15 +19,9 @@ def test_a_need_shows_what_arrived_what_is_coming_and_what_is_missing(world):
     assert seen["runsOnTheWay"] == 1
 
 
-def _listed(**options):
-    from blanket import needs
-
-    return [needs.view(need) for need in needs.listing(**options)]
-
-
 def test_a_need_without_a_time_gets_one_or_it_would_never_show_on_the_board(world):
     need = world.need()
-    assert need["needId"] in [n["needId"] for n in _listed()]
+    assert need["needId"] in [n["needId"] for n in world.board()]
     assert clock.parse(need["needBy"]) - clock.now() == pytest.approx(12 * 3600, abs=5)
 
 
@@ -35,7 +29,7 @@ def test_times_are_stored_in_utc_so_the_board_sorts_them_right(world):
     late = world.need(needBy="2026-12-18T22:00:00+05:30")
     early = world.need(needBy="2026-12-18T15:00:00Z")
     assert late["needBy"] == "2026-12-18T16:30:00.000Z"
-    assert [n["needId"] for n in _listed()] == [early["needId"], late["needId"]]
+    assert [n["needId"] for n in world.board()] == [early["needId"], late["needId"]]
 
 
 @pytest.mark.parametrize(
@@ -60,13 +54,9 @@ def test_times_are_stored_in_utc_so_the_board_sorts_them_right(world):
     ],
 )
 def test_bad_input_is_refused_and_nothing_is_stored(world, wrong):
-    from blanket import needs
-    from blanket.errors import ApiError
-
     body = {"shelterName": "Shelter", "lat": 28.6, "lng": 77.2, "items": {"blanket": 1}, **wrong}
-    with pytest.raises(ApiError) as error:
-        needs.create("asha", body)
-    assert (error.value.status, error.value.code) == (400, "BAD_INPUT")
+    answer = world.send("POST", "/needs", "asha", "coordinator", body)
+    assert (answer.status, answer.code) == (400, "BAD_INPUT")
     assert world.everything()["Needs"] == []
 
 

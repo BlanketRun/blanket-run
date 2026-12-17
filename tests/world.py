@@ -1,9 +1,11 @@
-"""Short words for what people do, so the tests read like stories."""
+"""Short words for what people do, so the tests read like stories. Every step is a request to
+the real handlers, found through the routes of template.yaml."""
 
+import json
 from dataclasses import dataclass
+from urllib.parse import quote
 
-from blanket import audit, bundles, claims, db, deliveries, needs, runs, suggestions
-from blanket.errors import ApiError
+from blanket import audit, db
 
 # Made-up places in one city, a few kilometres apart.
 DROP = {"lat": 28.6139, "lng": 77.2090}
@@ -16,77 +18,85 @@ FAR = {"lat": 28.7000, "lng": 77.1000}
 class Answer:
     status: int
     body: dict
+    headers: dict
 
     @property
     def code(self):
         return self.body["error"]["code"]
 
 
-def _answer(do):
-    try:
-        return Answer(200, do())
-    except ApiError as error:
-        return Answer(error.status, error.body())
-
-
 class World:
+    def __init__(self, app):
+        self.app = app
+
+    def send(self, method, path, who, role, body=None, query=None):
+        headers = {"X-Demo-User": quote(who), "X-Demo-Role": role}
+        text = None if body is None else json.dumps(body)
+        status, headers, answer = self.app.http(method, path, headers, text, query)
+        return Answer(status, json.loads(answer), headers)
+
     # ------------------------------------------------------------- people ---
 
     def need(self, items=None, at=NEAR, by="asha", name="Shelter", **more):
         body = {"shelterName": name, **at, "items": items or {"blanket": 20}, "urgency": "high", **more}
-        return needs.view(needs.create(by, body))
+        answer = self.send("POST", "/needs", by, "coordinator", body)
+        assert answer.status == 200, answer
+        return answer.body["need"]
 
     def bundle(self, items=None, at=DROP, by="omar", name="Drop point"):
-        return bundles.view(
-            bundles.create(by, {"dropPointName": name, **at, "items": items or {"blanket": 20}})
-        )
+        body = {"dropPointName": name, **at, "items": items or {"blanket": 20}}
+        answer = self.send("POST", "/bundles", by, "organiser", body)
+        assert answer.status == 200, answer
+        return answer.body["bundle"]
 
     def claim(self, volunteer, bundle, need):
-        return _answer(
-            lambda: {"run": runs.view(claims.claim(volunteer, bundle["bundleId"], need["needId"]))}
-        )
+        body = {"bundleId": bundle["bundleId"], "needId": need["needId"]}
+        return self.send("POST", "/claims", volunteer, "volunteer", body)
+
+    def _on_run(self, verb, who, run, role="volunteer", body=None):
+        return self.send("POST", f"/runs/{run['runId']}/{verb}", who, role, body)
 
     def pickup(self, volunteer, run):
-        return _answer(lambda: {"run": runs.view(runs.pickup(volunteer, run["runId"]))})
+        return self._on_run("pickup", volunteer, run)
 
     def deliver(self, volunteer, run, otp):
-        def do():
-            after, already = deliveries.confirm(volunteer, run["runId"], otp)
-            return {"run": runs.view(after), "alreadyConfirmed": already}
-
-        return _answer(do)
+        return self._on_run("deliver", volunteer, run, body={"otp": otp})
 
     def release(self, volunteer, run):
-        return _answer(lambda: {"run": runs.view(runs.release(volunteer, run["runId"]))})
+        return self._on_run("release", volunteer, run)
 
     def hand_back(self, volunteer, run):
-        return _answer(lambda: {"run": runs.view(runs.hand_back(volunteer, run["runId"]))})
+        return self._on_run("return", volunteer, run)
 
     def new_code(self, coordinator, run):
-        return _answer(
-            lambda: {"run": runs.view_for_coordinator(deliveries.new_code(coordinator, run["runId"]))}
-        )
+        return self._on_run("otp", coordinator, run, role="coordinator")
 
     def change(self, need, by="asha", **changes):
-        return _answer(lambda: {"need": needs.view(needs.change(by, need["needId"], changes))})
+        return self.send("PATCH", f"/needs/{need['needId']}", by, "coordinator", changes)
 
     def close(self, need, by="asha"):
         return self.change(need, by, status="CLOSED")
 
+    def board(self, who="asha", **query):
+        return self.send("GET", "/needs", who, "coordinator", query=query).body["needs"]
+
     def incoming(self, need, by="asha"):
-        return _answer(
-            lambda: {"runs": [runs.view_for_coordinator(r) for r in runs.incoming(by, need["needId"])]}
-        )
+        return self.send("GET", f"/needs/{need['needId']}/incoming", by, "coordinator")
 
     def mine(self, volunteer):
-        return [runs.view(run) for run in runs.mine(volunteer)]
+        return self.send("GET", "/runs/mine", volunteer, "volunteer").body["runs"]
 
-    def suggested(self, start=None, **options):
-        return suggestions.for_volunteer(start, **options)
+    def suggested(self, start=None):
+        return self.send("GET", "/runs/suggested", "ravi", "volunteer", query=start).body["suggestions"]
 
     def timer(self, run):
         """The one-time timer of this run's claim goes off."""
-        return runs.expire(run["runId"])
+        return self.app.call("ExpireClaimFunction", {"runId": run["runId"]})["expired"]
+
+    def event(self, need):
+        """EventBridge delivers NeedChanged to the reroute Lambda (once more)."""
+        detail = {"needId": need["needId"], "status": "CLOSED"}
+        return self.app.call("RerouteFunction", {"detail-type": "NeedChanged", "detail": detail})
 
     # -------------------------------------------------------- longer steps ---
 

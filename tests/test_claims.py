@@ -190,6 +190,7 @@ def test_dying_before_the_run_is_on_the_list_keeps_it_off_the_road(world, just_b
     assert world.claim("ravi", bundle, need).status == 200
 
 
+@pytest.mark.logs_errors
 def test_a_fault_while_claiming_gives_the_bundle_back_at_once(world, just_before):
     need, bundle = world.need(), world.bundle()
 
@@ -197,8 +198,7 @@ def test_a_fault_while_claiming_gives_the_bundle_back_at_once(world, just_before
         raise RuntimeError("database trouble")
 
     just_before("write", "Runs", fault)
-    with pytest.raises(RuntimeError):
-        world.claim("ravi", bundle, need)
+    assert world.claim("ravi", bundle, need).code == "INTERNAL"
     assert world.stored("Bundles", bundle)["status"] == "AVAILABLE"
     assert world.claim("meena", bundle, need).status == 200
 

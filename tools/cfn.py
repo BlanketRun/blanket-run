@@ -50,3 +50,30 @@ def create_tables(client, template):
         if "StreamSpecification" in properties:
             request["StreamSpecification"] = {"StreamEnabled": True, **properties["StreamSpecification"]}
         client.create_table(TableName=name, **request)
+
+
+def environment(template):
+    """The functions' settings from Globals. Parameters get their default, and a table or bus gets
+    its logical id as its name."""
+    parameters = template["Parameters"]
+    settings = {}
+    for name, value in template["Globals"]["Function"]["Environment"]["Variables"].items():
+        if isinstance(value, dict):
+            target = value["Ref"]
+            value = parameters[target]["Default"] if target in parameters else target
+        settings[name] = str(value)
+    return settings
+
+
+def functions(template):
+    return resources(template, "AWS::Serverless::Function")
+
+
+def routes(template):
+    """[(method, path, function)] for every route of the API."""
+    return [
+        (event["Properties"]["Method"].upper(), event["Properties"]["Path"], name)
+        for name, properties in functions(template).items()
+        for event in properties.get("Events", {}).values()
+        if event["Type"] == "Api"
+    ]

@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from botocore.exceptions import ClientError
 from faults import refuse
 from world import MIDDLE
 
@@ -122,12 +121,13 @@ def test_a_delivery_never_touches_a_bundle_that_another_run_holds(world):
     assert world.everything() == before
 
 
-def test_a_fault_in_the_database_is_raised_not_hidden(world):
+@pytest.mark.logs_errors
+def test_a_fault_in_the_database_is_an_error_not_a_refusal(world):
     run = world.carrying("ravi", world.need())
     reasons = [{"Code": "ThrottlingError"}]
     seen = refuse("TransactWriteItems", "TransactionCanceledException", times=99, CancellationReasons=reasons)
-    with pytest.raises(ClientError):
-        world.deliver("ravi", run, world.code(run))
+    answer = world.deliver("ravi", run, world.code(run))
+    assert (answer.status, answer.code) == (500, "INTERNAL")
     assert seen["calls"] == 1
 
 

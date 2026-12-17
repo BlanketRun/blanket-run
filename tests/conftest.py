@@ -4,13 +4,15 @@ import os
 import cfn
 import dynamo_lint
 import pytest
+from iam import Guard
+from local_app import LocalApp
 from moto import mock_aws
 from world import World
 
-from blanket import clock, db
+from blanket import clock, db, events, reroute, timers
 
 TEMPLATE = cfn.load()
-TABLES = ("Needs", "Bundles", "Runs", "Deliveries", "Audit")
+APP = LocalApp(TEMPLATE)
 
 # Nothing in these tests leaves this computer: moto plays AWS. boto3 still wants a Region and a
 # key to exist. The key is fake on purpose, so a mistake here can never reach a real account.
@@ -20,9 +22,9 @@ os.environ["AWS_ACCESS_KEY_ID"] = os.environ["AWS_SECRET_ACCESS_KEY"] = "testing
 
 @pytest.fixture(autouse=True)
 def aws(monkeypatch):
-    """A fresh, empty set of tables for every test."""
-    for name in TABLES:
-        monkeypatch.setenv(f"{name.upper()}_TABLE", f"{name}Table")
+    """A fresh, empty set of tables for every test, and the settings from the template."""
+    for name, value in APP.settings().items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(db.time, "sleep", lambda _: None)  # one request at a time: nobody to wait for
     with mock_aws():
         db.client.cache_clear()
@@ -32,9 +34,42 @@ def aws(monkeypatch):
     db.client.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def iam(aws, monkeypatch):
+    """Every call is checked against the policy of the Lambda that makes it."""
+    guard = Guard(TEMPLATE)
+    guard.watch_dynamodb(db.client())
+
+    real_call, real_event = LocalApp.call, events.need_changed
+    real_reroute, real_timer = reroute.reroute_need, timers.start
+
+    def call(app, function, event):
+        with guard.acting_as(function):
+            return real_call(app, function, event)
+
+    def need_changed(need_id, status):
+        guard.need("events:PutEvents", "Bus")
+        return real_event(need_id, status)
+
+    def reroute_need(need_id):  # on AWS this is another Lambda, with its own policy
+        with guard.acting_as("RerouteFunction"):
+            return real_reroute(need_id)
+
+    def start(run):
+        guard.need("scheduler:CreateSchedule", "ClaimTimers")
+        guard.need("iam:PassRole", "SchedulerRole")
+        return real_timer(run)
+
+    monkeypatch.setattr(LocalApp, "call", call)
+    monkeypatch.setattr(events, "need_changed", need_changed)
+    monkeypatch.setattr(reroute, "reroute_need", reroute_need)
+    monkeypatch.setattr(timers, "start", start)
+    return guard
+
+
 @pytest.fixture
 def world():
-    return World()
+    return World(APP)
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +78,11 @@ def no_hidden_errors(caplog, request):
     yield
     if request.node.get_closest_marker("logs_errors"):
         return
-    errors = [r.getMessage() for r in caplog.get_records("call") if r.levelno >= logging.ERROR]
+    errors = [
+        f"{record.getMessage()}: {record.exc_info[1] if record.exc_info else ''}"
+        for record in caplog.get_records("call")
+        if record.levelno >= logging.ERROR
+    ]
     assert not errors, errors
 
 
