@@ -1,0 +1,22 @@
+# Secrets: never in git
+.env
+.env.*
+*.pem
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# AWS SAM: build output, and the file "sam deploy --guided" writes (it holds your Region and bucket)
+.aws-sam/
+samconfig.toml
+
+# Web
+node_modules/
+web/dist/
+
+# Computer
+.DS_Store
+Thumbs.db

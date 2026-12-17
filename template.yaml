@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Blanket Run - routes donated blankets and jackets from collection points to
+  night shelters.
+
+Resources:
+
+  # ---------------------------------------------------------------- Tables ---
+  # On-demand billing: no traffic, (almost) no cost. Only key attributes are
+  # declared here; DynamoDB does not want to know about the others.
+
+  NeedsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: needId, AttributeType: S }
+        - { AttributeName: status, AttributeType: S }
+        - { AttributeName: needBy, AttributeType: S }
+      KeySchema:
+        - { AttributeName: needId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byStatus
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: needBy, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  BundlesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: bundleId, AttributeType: S }
+        - { AttributeName: status, AttributeType: S }
+        - { AttributeName: createdAt, AttributeType: S }
+      KeySchema:
+        - { AttributeName: bundleId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byStatus
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: createdAt, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  RunsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: runId, AttributeType: S }
+        - { AttributeName: volunteerId, AttributeType: S }
+        - { AttributeName: status, AttributeType: S }
+        - { AttributeName: createdAt, AttributeType: S }
+      KeySchema:
+        - { AttributeName: runId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byVolunteer
+          KeySchema:
+            - { AttributeName: volunteerId, KeyType: HASH }
+            - { AttributeName: createdAt, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+        - IndexName: byStatus
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: createdAt, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  # deliveryId is the runId, so one run can never be written down as two deliveries.
+  DeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: deliveryId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: deliveryId, KeyType: HASH }
+      # Nothing reads this stream yet. It is the place where donor receipts plug in.
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+
+  # Append-only: writers may only PutItem, the reader may only Query (see the
+  # policies of the functions).
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+
+  # ------------------------------------------------------ Events and timers ---
+
+  # "This shelter is full or closed" is announced here; the reroute Lambda listens.
+  Bus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "${AWS::StackName}-bus"
+
+  # Every claim puts one one-time schedule in this group. Deleting the stack
+  # deletes the group and any timers still waiting in it.
+  ClaimTimers:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-claims"
+
+  # -------------------------------------------------- Sign-in (not used yet) ---
+  # Created now so accounts and groups can be prepared. See AuthMode.
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  CoordinatorsGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: coordinators, UserPoolId: !Ref UserPool }
+  OrganisersGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: organisers, UserPoolId: !Ref UserPool }
+  VolunteersGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: volunteers, UserPoolId: !Ref UserPool }
+  DonorsGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { GroupName: donors, UserPoolId: !Ref UserPool }
+
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
