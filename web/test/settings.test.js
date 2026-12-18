@@ -26,8 +26,16 @@ test("the demo sign-in is only for the API on this computer", () => {
   ]);
 });
 
+test("with a user pool the API address has to be said: the local API knows no accounts", () => {
+  const pool = { VITE_USER_POOL_ID: "ap-south-1_AbCdEf123", VITE_USER_POOL_CLIENT_ID: "abc123" };
+  assert.deepEqual(problems({ DEV: true, ...pool }), ["VITE_API_URL is missing."]);
+  assert.deepEqual(problems({ DEV: true, ...pool, VITE_API_URI: AWS.VITE_API_URL }), ["VITE_API_URL is missing."]); // a typo
+  assert.deepEqual(problems({ DEV: true, ...pool, VITE_API_URL: "http://localhost:9001" }), []); // said on purpose
+});
+
 test("half a user pool is a mistake, not a reason to fall back to the demo", () => {
-  assert.deepEqual(problems({ DEV: true, VITE_USER_POOL_ID: "ap-south-1_AbCdEf123" }), ["VITE_USER_POOL_CLIENT_ID is missing."]);
-  assert.deepEqual(problems({ DEV: true, VITE_USER_POOL_CLIENT_ID: "abc123" }), ["VITE_USER_POOL_ID is missing."]);
+  const local = { VITE_API_URL: "http://localhost:8000" };
+  assert.deepEqual(problems({ ...local, VITE_USER_POOL_ID: "ap-south-1_AbCdEf123" }), ["VITE_USER_POOL_CLIENT_ID is missing."]);
+  assert.deepEqual(problems({ ...local, VITE_USER_POOL_CLIENT_ID: "abc123" }), ["VITE_USER_POOL_ID is missing."]);
   assert.match(problems({ ...AWS, VITE_USER_POOL_ID: "abc123" })[0], /should look like/);
 });

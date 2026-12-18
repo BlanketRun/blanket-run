@@ -8,12 +8,11 @@ export const settingsProblems = problemsWith(settings);
 
 export function read(env) {
   const value = (name) => (env[name] ?? "").trim();
-  return {
-    // While developing, the local API is the default.
-    api: (value("VITE_API_URL") || (env.DEV ? "http://localhost:8000" : "")).replace(/\/$/, ""),
-    userPoolId: value("VITE_USER_POOL_ID"),
-    clientId: value("VITE_USER_POOL_CLIENT_ID"),
-  };
+  const [userPoolId, clientId] = [value("VITE_USER_POOL_ID"), value("VITE_USER_POOL_CLIENT_ID")];
+  // While developing, the local API is the default. Not with a user pool: the local API knows no
+  // accounts, so then the address was forgotten.
+  const local = env.DEV && !userPoolId && !clientId ? "http://localhost:8000" : "";
+  return { api: (value("VITE_API_URL") || local).replace(/\/$/, ""), userPoolId, clientId };
 }
 
 /** What has to be fixed before the app can start, in words. An empty list is good. */

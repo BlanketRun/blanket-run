@@ -63,7 +63,9 @@ export function cognitoSession(library, memory) {
     }
   }
 
-  // Goes up when a visit ends. A token that arrives after that must not open the page again.
+  // A visit lasts from one sign-in screen to the next. The number goes up when a visit ends: because the
+  // person left, or was signed out. What was asked during an earlier visit must not open the page
+  // again, must not close it, and must never be sent in the name of whoever comes next.
   let visit = 0;
   let renewing = null;
   function endOfVisit(changes) {
@@ -72,10 +74,10 @@ export function cognitoSession(library, memory) {
     set({ step: "signIn", ...changes });
   }
 
-  async function idToken(options) {
-    const asked = visit;
-    const token = (await tokens(options))?.idToken;
-    if (!token || asked !== visit) return null;
+  /** The ID token for the visit `during` which it was asked for, or null if that visit is over. */
+  async function idToken({ renew = false, during = visit } = {}) {
+    const token = (await tokens({ renew }))?.idToken;
+    if (!token || during !== visit) return null;
     recognise(token.payload);
     return token.toString();
   }
@@ -95,10 +97,13 @@ export function cognitoSession(library, memory) {
   }
 
   /** The server refused `used`. Several requests can be refused at once; they share one renewal. */
-  async function tokenAfter(used) {
-    const now = await idToken();
+  async function tokenAfter(used, during) {
+    const now = await idToken({ during });
     if (now !== used) return now; // another request was faster
-    renewing ??= idToken({ renew: true }).finally(() => (renewing = null));
+    if (!renewing) {
+      const mine = idToken({ renew: true, during }).finally(() => renewing === mine && (renewing = null));
+      renewing = mine;
+    }
     return renewing;
   }
 
@@ -167,20 +172,18 @@ export function cognitoSession(library, memory) {
 
     /** Sends a request with the token. `request` gets the headers and returns the answer of fetch(). */
     async send(request) {
-      const { step, person } = state();
-      if (step !== "ready") throw new SignedOut();
-      // If somebody else signs in while we wait, this request must not be sent in their name.
-      const sameOne = () => state().person?.id === person.id;
+      if (state().step !== "ready") throw new SignedOut();
+      const during = visit;
 
-      let token = await idToken();
+      let token = await idToken({ during });
       for (const attempt of ["first", "after a renewal"]) {
-        if (!token || !sameOne()) break;
+        if (!token) break;
         const answer = await request({ Authorization: token });
         if (answer.status !== 401) return answer;
         // A 401 means that nothing was done, so it is safe to send any request once more.
-        if (attempt === "first") token = await tokenAfter(token);
+        if (attempt === "first") token = await tokenAfter(token, during);
       }
-      if (sameOne()) fallAsleep();
+      if (during === visit) fallAsleep();
       throw new SignedOut();
     },
   };
@@ -281,55 +284,94 @@ export function demoSession(memories, link = "") {
 
 // ----------------------------------------------------------------- what the browser keeps ---
 
+const LAST_SIGN_IN = "blanket-run-last-sign-in";
+
 /**
  * Cognito's tokens, for one tab. Each tab is its own person, so three windows can show three roles side
- * by side. A new tab starts with whoever signed in last in this browser: it copies that sign-in.
+ * by side. A new tab starts with the last sign-in of this browser: it gets a copy of it.
  *
- * @param page  where the browser reports what other tabs do: window
+ * Signing out ends that sign-in in every tab that has a copy, and in no other tab. One sign-in is known by
+ * its refresh token, which stays the same when the other tokens are renewed.
+ *
+ * @param tab        sessionStorage: what this tab keeps
+ * @param browser    localStorage: the last sign-in, for the next new tab
+ * @param otherTabs  a BroadcastChannel: here a tab says which sign-in has ended
  */
-export function storageOfThisTab(tab, browser, page) {
-  const tokensIn = (store) =>
-    Array.from({ length: store.length }, (_, i) => store.key(i)).filter((key) =>
-      key.startsWith("CognitoIdentityServiceProvider."),
-    );
+export function storageOfThisTab(tab, browser, otherTabs) {
+  const mine = () => {
+    const keys = Array.from({ length: tab.length }, (_, i) => tab.key(i));
+    const tokens = keys.filter((key) => key.startsWith("CognitoIdentityServiceProvider."));
+    return Object.fromEntries(tokens.map((key) => [key, tab.getItem(key)]));
+  };
+  const last = () => {
+    try {
+      return JSON.parse(browser.getItem(LAST_SIGN_IN)) ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const find = (tokens, name) => Object.entries(tokens).find(([key]) => key.endsWith(name))?.[1];
+  const signIn = (tokens) => find(tokens, ".refreshToken");
+  // Is the browser's copy this tab's own sign-in? Then this tab keeps it up to date.
+  const isTheLast = () => signIn(mine()) === signIn(last()) && find(mine(), ".LastAuthUser") === find(last(), ".LastAuthUser");
+
   const started = "blanket-run-tab";
   if (!tab.getItem(started)) {
-    for (const key of tokensIn(browser)) tab.setItem(key, browser.getItem(key));
+    for (const [key, value] of Object.entries(last())) tab.setItem(key, value);
     tab.setItem(started, "yes");
   }
-  // Signing out takes the tokens out of the browser. A tab with a copy of that same sign-in drops it
-  // too, and its next request leads to the sign-in screen. Tabs of other people do not care.
-  page.addEventListener("storage", ({ key, oldValue, newValue }) => {
-    if (newValue !== null || !key?.endsWith(".refreshToken") || tab.getItem(key) !== oldValue) return;
-    for (const token of tokensIn(tab)) tab.removeItem(token);
-  });
+  const forget = () => {
+    for (const key of Object.keys(mine())) tab.removeItem(key);
+  };
+  otherTabs.onmessage = ({ data: ended }) => {
+    // The next request finds no token and leads to the sign-in screen.
+    if (ended === signIn(mine())) forget();
+  };
   return {
     getItem: async (key) => tab.getItem(key),
     async setItem(key, value) {
+      // A sign-in begins with the name of the person. Nothing of anyone who was in this tab before
+      // stays, and from now on this is the last sign-in of the browser.
+      const begins = key.endsWith(".LastAuthUser");
+      if (begins && tab.getItem(key) !== value) forget();
+      const wasTheLast = isTheLast();
       tab.setItem(key, value);
-      browser.setItem(key, value);
+      if (begins || wasTheLast) browser.setItem(LAST_SIGN_IN, JSON.stringify(mine()));
     },
     async removeItem(key) {
+      const [before, wasTheLast] = [signIn(mine()), isTheLast()];
       tab.removeItem(key);
-      browser.removeItem(key);
+      const after = signIn(mine());
+      if (!before || after) return;
+      otherTabs.postMessage(before); // this sign-in has ended
+      if (wasTheLast) browser.removeItem(LAST_SIGN_IN);
     },
   };
 }
 
+function tokenStorage(page) {
+  try {
+    const otherTabs = page.BroadcastChannel ? new page.BroadcastChannel("blanket-run-sign-out") : { postMessage() {} };
+    return storageOfThisTab(page.sessionStorage, page.localStorage, otherTabs);
+  } catch {
+    return inMemoryStorageAdapter; // this browser blocks storage: signed in until the page closes
+  }
+}
+
 /** One small thing to remember. A private window may refuse; then it is just forgotten. */
-function remember(store, key) {
+function remember(page, store, key) {
   return {
     read() {
       try {
-        return JSON.parse(window[store].getItem(key));
+        return JSON.parse(page[store].getItem(key));
       } catch {
         return null;
       }
     },
     write(value) {
       try {
-        if (value === null) window[store].removeItem(key);
-        else window[store].setItem(key, JSON.stringify(value));
+        if (value === null) page[store].removeItem(key);
+        else page[store].setItem(key, JSON.stringify(value));
       } catch {
         // forgotten
       }
@@ -339,29 +381,25 @@ function remember(store, key) {
 
 // ------------------------------------------------------------------------ the one in use ---
 
-function tokenStorage() {
-  try {
-    return storageOfThisTab(window.sessionStorage, window.localStorage, window);
-  } catch {
-    return inMemoryStorageAdapter; // this browser blocks storage: signed in until the page closes
+/**
+ * @param page     the browser's window
+ * @param Library  the tests put a stand-in here
+ */
+export function openSession({ userPoolId, clientId }, page, Library = CognitoAuth) {
+  if (!userPoolId) {
+    const key = "blanket-run-person";
+    return demoSession([remember(page, "sessionStorage", key), remember(page, "localStorage", key)], page.location?.search);
   }
+  const options = {
+    userPoolId,
+    clientId,
+    tokenStorage: tokenStorage(page),
+    tokenRefreshThreshold: 5 * 60, // a token lasts an hour; get the next one five minutes before
+  };
+  // false: the library does not sync tabs. Its sync is made for tabs that share one person. With one
+  // person per tab, it makes a tab look signed out for a second when somebody signs in next door.
+  return cognitoSession(new Library(options, undefined, false), remember(page, "sessionStorage", "blanket-run-role"));
 }
 
-function open() {
-  const key = "blanket-run-person";
-  if (settings.userPoolId && !settingsProblems.length) {
-    const options = {
-      userPoolId: settings.userPoolId,
-      clientId: settings.clientId,
-      tokenStorage: tokenStorage(),
-      tokenRefreshThreshold: 5 * 60, // a token lasts an hour; get the next one five minutes before
-    };
-    // false: no sync between tabs. It is made for tabs that share one person. With one person per tab,
-    // it makes a tab look signed out for a second when somebody signs in or out in another one.
-    const library = new CognitoAuth(options, undefined, false);
-    return cognitoSession(library, remember("sessionStorage", "blanket-run-role"));
-  }
-  return demoSession([remember("sessionStorage", key), remember("localStorage", key)], globalThis.location?.search);
-}
-
-export const session = open();
+// With a mistake in the settings the app does not start at all (App.jsx), so any session will do.
+export const session = openSession(settingsProblems.length ? {} : settings, globalThis.window ?? {});

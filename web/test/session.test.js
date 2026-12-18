@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cognitoSession, demoSession, personFrom, SignedOut, storageOfThisTab } from "../src/session.js";
+import { cognitoSession, demoSession, openSession, personFrom, SignedOut, storageOfThisTab } from "../src/session.js";
 
 const RAVI = { sub: "id-1", name: "Ravi Kumar", email: "ravi@mail.test", "cognito:groups": ["volunteers"] };
 const BELA = { sub: "id-2", name: "Bela", email: "bela@mail.test", "cognito:groups": ["volunteers", "coordinators"] };
@@ -315,6 +315,80 @@ test("one refused request cannot open the page again for another one that is sti
   assert.deepEqual([session.state().step, sent.length], ["signIn", 2]);
 });
 
+const soon = () => new Promise((resolve) => setTimeout(resolve, 1));
+
+/** A request whose first answer comes when the test says so. Later ones are answered at once. */
+function slowRequest(status) {
+  const sent = [];
+  let arrive;
+  const request = (headers) => {
+    sent.push(headers.Authorization);
+    return sent.length > 1 ? Promise.resolve({ status }) : new Promise((resolve) => (arrive = () => resolve({ status })));
+  };
+  return { sent, request, arrive: () => arrive() };
+}
+
+test("a refusal that arrives late does not open the page again, and does not ask Cognito", async () => {
+  // The API refuses tokens that Cognito still renews, for example a page built for another stack.
+  const { library, session } = await opened(RAVI);
+  const first = slowRequest(401);
+  const slow = session.send(first.request);
+  await soon();
+  await assert.rejects(session.send(server(() => false).request), SignedOut);
+  const [screen, renewals] = [session.state(), library.renewals];
+  let drawn = 0;
+  session.subscribe(() => (drawn += 1));
+  first.arrive(); // its first 401 arrives only now
+  await assert.rejects(slow, SignedOut);
+  assert.deepEqual([session.state(), drawn], [screen, 0], "nobody signed in, so the screen does not change at all");
+  assert.deepEqual([library.renewals, first.sent.length], [renewals, 1]);
+});
+
+test("a refusal from before does not sign out the person who has just signed in again", async () => {
+  const { library, session } = await opened(RAVI);
+  const first = slowRequest(401);
+  const slow = session.send(first.request);
+  await soon();
+  await assert.rejects(session.send(server(() => false).request), SignedOut);
+  library.next = RAVI;
+  await session.signIn("ravi@mail.test", "secret");
+  assert.equal(session.state().step, "ready");
+  first.arrive();
+  await assert.rejects(slow, SignedOut);
+  assert.deepEqual([session.state().step, first.sent.length], ["ready", 1], "Ravi has just signed in");
+});
+
+test("an answer that is not a refusal still counts when it arrives late", async () => {
+  const { session } = await opened(RAVI);
+  const first = slowRequest(200);
+  const slow = session.send(first.request);
+  await soon();
+  await assert.rejects(session.send(server(() => false).request), SignedOut);
+  first.arrive();
+  assert.equal((await slow).status, 200); // the page underneath may show it: it is the same person's
+});
+
+test("a renewal from an earlier visit is not handed to a later one", async () => {
+  const { library, session } = await opened(RAVI);
+  const real = library.fetchAuthSession.bind(library);
+  let finish;
+  library.fetchAuthSession = (options) =>
+    options?.forceRefresh ? new Promise((resolve) => (finish = () => resolve(real(options)))) : real(options);
+  const old = session.send(server(() => false).request); // refused, and its renewal hangs
+  await soon();
+  await session.signOut();
+  library.next = RAVI;
+  library.fetchAuthSession = real;
+  await session.signIn("ravi@mail.test", "secret");
+  const next = `id-1-token-${library.number + 1}`;
+  const { sent, request } = server((token) => token === next); // only a new token will do
+  const fresh = Promise.race([session.send(request), new Promise((resolve) => setTimeout(resolve, 200, "waits for the old renewal"))]);
+  assert.equal((await fresh).status, 200);
+  finish();
+  await assert.rejects(old, SignedOut);
+  assert.equal(sent.length, 2);
+});
+
 test("a sign-in that gives no token says so, instead of doing nothing", async () => {
   const { session } = await opened(null);
   await assert.rejects(session.signIn("ravi@mail.test", "secret"), /Something went wrong/);
@@ -416,46 +490,103 @@ class Store {
   removeItem = (key) => void this.entries.delete(key);
 }
 
-const LAST = "CognitoIdentityServiceProvider.client.LastAuthUser";
-const page = () => new EventTarget();
+/** One browser: what all its tabs share, and a way to open a tab. */
+function browser() {
+  const shared = new Store({ "something-else": "x" });
+  const channels = [];
+  function openTab(kept = new Store()) {
+    const channel = { postMessage: (data) => channels.forEach((other) => other !== channel && other.onmessage?.({ data })) };
+    channels.push(channel);
+    const storage = storageOfThisTab(kept, shared, channel);
+    const key = (who, what) => `CognitoIdentityServiceProvider.client.${who}.${what}`;
+    return {
+      kept,
+      // What the library does with the storage when someone signs in, renews, or signs out.
+      async signIn(who, secret) {
+        await storage.setItem("CognitoIdentityServiceProvider.client.LastAuthUser", who);
+        await storage.setItem(key(who, "refreshToken"), secret);
+        await storage.setItem(key(who, "idToken"), `id of ${secret}`);
+        await storage.removeItem(key(who, "signInDetails"));
+      },
+      renew: (who, token) => storage.setItem(key(who, "idToken"), token),
+      async signOut() {
+        const who = await this.who();
+        for (const what of ["idToken", "accessToken", "refreshToken", "clockDrift"]) await storage.removeItem(key(who, what));
+        await storage.removeItem("CognitoIdentityServiceProvider.client.LastAuthUser");
+      },
+      who: () => storage.getItem("CognitoIdentityServiceProvider.client.LastAuthUser"),
+      async secret() {
+        return storage.getItem(key(await this.who(), "refreshToken"));
+      },
+      reload: () => openTab(kept),
+    };
+  }
+  return { shared, openTab };
+}
 
-test("each tab keeps its own person, and a new tab starts with the last one", async () => {
-  const browser = new Store({ "something-else": "x" });
-  const [one, two] = [storageOfThisTab(new Store(), browser, page()), storageOfThisTab(new Store(), browser, page())];
-  await one.setItem(LAST, "ravi");
-  await two.setItem(LAST, "asha");
-  assert.deepEqual([await one.getItem(LAST), await two.getItem(LAST)], ["ravi", "asha"]);
+const people = (...tabs) => Promise.all(tabs.map(async (tab) => (await tab.secret()) && (await tab.who())));
 
-  const tab = new Store();
-  const three = storageOfThisTab(tab, browser, page());
-  assert.equal(await three.getItem(LAST), "asha");
-  assert.equal(tab.getItem("something-else"), null);
+test("each tab keeps its own person, also when it is loaded again", async () => {
+  const { openTab } = browser();
+  const [one, two, three] = [openTab(), openTab(), openTab()];
+  await one.signIn("ravi", "r1");
+  await two.signIn("asha", "a1");
+  await three.signIn("omar", "o1");
+  assert.deepEqual(await people(one, two, three, one.reload()), ["ravi", "asha", "omar", "ravi"]);
 });
 
-test("a tab that has signed out stays signed out when it is loaded again", async () => {
-  const [browser, tab] = [new Store(), new Store()];
-  await storageOfThisTab(tab, browser, page()).setItem(LAST, "ravi");
-  await storageOfThisTab(tab, browser, page()).removeItem(LAST);
-  assert.equal(browser.getItem(LAST), null);
-  await storageOfThisTab(new Store(), browser, page()).setItem(LAST, "asha"); // meanwhile, in another tab
-  assert.equal(await storageOfThisTab(tab, browser, page()).getItem(LAST), null);
+test("a new tab starts with the last sign-in, and with nothing else", async () => {
+  const { openTab } = browser();
+  await openTab().signIn("ravi", "r1");
+  await openTab().signIn("asha", "a1");
+  const fresh = openTab();
+  assert.deepEqual(await people(fresh), ["asha"]);
+  assert.deepEqual(
+    [...fresh.kept.entries.keys()].filter((key) => key.includes("ravi") || key === "something-else"),
+    [],
+    "it has no copy of anyone else",
+  );
 });
 
-test("signing out closes the tabs with the same sign-in, and nobody else's", async () => {
-  const REFRESH = "CognitoIdentityServiceProvider.client.omar.refreshToken";
-  const tab = new Store({ [LAST]: "omar", [REFRESH]: "omars-secret", mine: "stays" });
-  const window = page();
-  storageOfThisTab(tab, new Store(), window);
-  const report = (change) => window.dispatchEvent(Object.assign(new Event("storage"), change));
+test("when Asha signs out, Omar stays, even if his window once started as Asha", async () => {
+  const { openTab } = browser();
+  const ravi = openTab();
+  await ravi.signIn("ravi", "r1");
+  const asha = openTab(); // starts as Ravi
+  await asha.signOut(); // which ends Ravi's sign-in everywhere: it is the same one
+  assert.deepEqual(await people(ravi), [null]);
+  await ravi.signIn("ravi", "r2");
+  await asha.signIn("asha", "a1");
+  const omar = openTab(); // starts as Asha
+  assert.deepEqual(await people(omar), ["asha"]);
+  await omar.signOut();
+  await asha.signIn("asha", "a2");
+  await omar.signIn("omar", "o1");
 
-  report({ key: "CognitoIdentityServiceProvider.client.asha.refreshToken", oldValue: "ashas-secret", newValue: null });
-  report({ key: REFRESH, oldValue: "an-older-sign-in-of-omar", newValue: null });
-  report({ key: REFRESH, oldValue: "omars-secret", newValue: "renewed" });
-  report({ key: null, oldValue: null, newValue: null }); // the browser's storage was cleared by hand
-  assert.equal(tab.getItem(REFRESH), "omars-secret");
+  await asha.signOut();
+  assert.deepEqual(await people(ravi, asha, omar), ["ravi", null, "omar"]);
+});
 
-  report({ key: REFRESH, oldValue: "omars-secret", newValue: null });
-  assert.deepEqual([tab.getItem(REFRESH), tab.getItem(LAST), tab.getItem("mine")], [null, null, "stays"]);
+test("signing out ends that sign-in in every tab, and no other sign-in of the same person", async () => {
+  const { openTab } = browser();
+  const [other, first] = [openTab(), openTab()];
+  await first.signIn("ravi", "r1");
+  const copy = openTab(); // the same sign-in
+  await other.signIn("ravi", "r0"); // Ravi signs in once more, somewhere else
+  await first.renew("ravi", "a newer token"); // renewing does not make it another sign-in
+  await first.signOut();
+  assert.deepEqual(await people(first, copy, other), [null, null, "ravi"]);
+  assert.deepEqual(await people(openTab()), ["ravi"], "a new tab still starts with the sign-in that is left");
+});
+
+test("after the last sign-in has signed out, a new tab starts with nobody", async () => {
+  const { shared, openTab } = browser();
+  const tab = openTab();
+  await tab.signIn("ravi", "r1");
+  assert.deepEqual(await people(openTab()), ["ravi"]);
+  await tab.signOut();
+  assert.deepEqual(await people(openTab(), tab.reload()), [null, null]);
+  assert.deepEqual([...shared.entries.keys()], ["something-else"], "nothing of it is left in the browser");
 });
 
 // ------------------------------------------------------------------------- the demo sign-in ---
@@ -483,4 +614,39 @@ test("the demo remembers the last person, and a link can say who it is", () => {
   const wrong = demoSession([memory()], "?role=boss&name=Ravi");
   wrong.start();
   assert.equal(wrong.state().step, "signIn");
+});
+
+// ---------------------------------------------------------------------- which one is in use ---
+
+class Window {
+  sessionStorage = new Store();
+  constructor(localStorage = new Store(), search = "") {
+    this.localStorage = localStorage;
+    this.location = { search };
+  }
+}
+
+test("with a user pool an account is the only way in, and the library is set up for one person per tab", () => {
+  const made = [];
+  class Recorded {
+    constructor(...settings) {
+      made.push(settings);
+    }
+  }
+  const page = new Window(new Store(), "?role=coordinator&name=Asha");
+  const session = openSession({ userPoolId: "ap-south-1_AbCdEf123", clientId: "client" }, page, Recorded);
+  session.start?.call(null).catch(() => {}); // the stand-in cannot answer; only how it was made matters
+  assert.equal(session.demo, false);
+  const [[options, , syncTabs]] = made;
+  assert.deepEqual([options.userPoolId, options.clientId], ["ap-south-1_AbCdEf123", "client"]);
+  assert.equal(options.tokenRefreshThreshold, 300, "renew five minutes before the end");
+  assert.equal(syncTabs, false, "the library's own sync is for tabs that share one person");
+  assert.equal(typeof options.tokenStorage.getItem, "function", "its tokens go where each tab is its own");
+});
+
+test("without a user pool it is the demo sign-in, and a link can say who you are", () => {
+  const session = openSession({ userPoolId: "", clientId: "" }, new Window(new Store(), "?role=coordinator&name=Asha"));
+  session.start();
+  assert.equal(session.demo, true);
+  assert.equal(session.state().person.name, "Asha");
 });
