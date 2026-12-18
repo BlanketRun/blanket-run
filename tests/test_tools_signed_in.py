@@ -1,6 +1,7 @@
 """The seed and the proof against a deployed, signed-in API. moto signs real tokens, and a stand-in for
 API Gateway (cloud.py) checks them before it lets a request through to our code."""
 
+import _thread
 import copy
 import json
 import threading
@@ -142,6 +143,37 @@ def test_if_the_proof_itself_breaks_the_accounts_are_deleted(stack, cloud, resid
     with pytest.raises(error):
         prove.main(["--stack", "blanket-run"])
     assert seen == [102 + len(residents)] and set(cloud.people()) == residents
+
+
+def press_ctrl_c_at(cloud, operation, *numbers):
+    """Someone presses Ctrl+C when the nth call of this kind is on its way."""
+    calls = Counter()
+
+    def hook(**_):
+        calls[operation] += 1
+        if calls[operation] in numbers:
+            _thread.interrupt_main()
+
+    cloud.cognito.meta.events.register(f"before-call.cognito-idp.{operation}", hook)
+    return calls
+
+
+def test_ctrl_c_while_the_accounts_are_being_deleted_has_to_wait(stack, cloud, residents, capsys):
+    """The clean-up at the end is a few quiet seconds, and that is when people get impatient."""
+    pressed = press_ctrl_c_at(cloud, "AdminDeleteUser", 3, 40)
+    assert prove_it() == 0
+    assert pressed["AdminDeleteUser"] == 102 and set(cloud.people()) == residents
+    shown = capsys.readouterr().out
+    assert shown.count("One moment") == 2 and "PROOF PASSED" in shown
+
+
+def test_ctrl_c_twice_while_the_accounts_are_being_made_leaves_none(stack, cloud, residents):
+    """The first one stops the run. The second one must not stop the tidying up."""
+    press_ctrl_c_at(cloud, "AdminCreateUser", 30)
+    press_ctrl_c_at(cloud, "AdminSetUserPassword", 30)  # of an account that was already on its way
+    with pytest.raises(KeyboardInterrupt):
+        prove.main(["--stack", "blanket-run"])
+    assert set(cloud.people()) == residents
 
 
 def test_an_account_that_cannot_be_deleted_does_not_save_the_others(stack, cloud, residents, capsys):

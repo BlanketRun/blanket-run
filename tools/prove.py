@@ -19,6 +19,7 @@ import json
 import random
 import re
 import secrets
+import signal
 import time
 import uuid
 from collections import Counter
@@ -62,7 +63,8 @@ def temporary_people(stack, people):
         try:
             tokens = dict(pool.map(enter, people))
         finally:  # nobody may still be on the way in while we delete
-            pool.shutdown(cancel_futures=True)
+            with ctrl_c_has_to_wait():
+                pool.shutdown(cancel_futures=True)
         yield tokens
     finally:
         # Everyone we may have made, not only those we know we made: an answer can get lost.
@@ -70,7 +72,7 @@ def temporary_people(stack, people):
 
 
 def delete_people(stack, emails):
-    """Tries all of them, even if some fail."""
+    """Tries all of them, even if some fail, and does not let itself be stopped half way."""
 
     def is_gone(email):
         try:
@@ -79,12 +81,29 @@ def delete_people(stack, emails):
         except Exception:
             return False
 
-    with ThreadPoolExecutor(AT_A_TIME) as pool:
-        left = [email for email, gone in zip(emails, pool.map(is_gone, emails), strict=True) if not gone]
-    if left:
-        print(f"NOTE: {len(left)} temporary accounts are still there. Nobody knows their passwords.")
-        print("Delete them with the same --stack and --clean-up.")
+    with ctrl_c_has_to_wait():
+        print(f"Deleting {len(emails)} temporary accounts…", flush=True)
+        with ThreadPoolExecutor(AT_A_TIME) as pool:
+            gone = list(pool.map(is_gone, emails))
+        left = [email for email, is_away in zip(emails, gone, strict=True) if not is_away]
+        if left:
+            print(f"NOTE: {len(left)} temporary accounts are still there. Nobody knows their passwords.")
+            print("Delete them with the same --stack and --clean-up.")
     return left
+
+
+@contextlib.contextmanager
+def ctrl_c_has_to_wait():
+    """Stopping in the middle of this would leave accounts behind, and nobody would be told."""
+
+    def later(*_):
+        print("One moment: the temporary accounts are tidied up first.", flush=True)
+
+    before = signal.signal(signal.SIGINT, later)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def _email(name):
@@ -393,7 +412,7 @@ def clean_up(name, region):
     with accounts.plain_errors():
         _, stack = accounts.open_stack(name, region)
         found = [email for email in stack.emails("proof-") if email.endswith(f"@{NOWHERE}")]
-        left = delete_people(stack, found)
+        left = delete_people(stack, found) if found else []
     print(f"Deleted {len(found) - len(left)} temporary accounts.")
 
 
