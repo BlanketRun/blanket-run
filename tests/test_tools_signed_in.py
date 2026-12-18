@@ -2,10 +2,13 @@
 API Gateway (cloud.py) checks them before it lets a request through to our code."""
 
 import _thread
+import contextlib
 import copy
 import json
+import signal
 import threading
 from collections import Counter
+from time import sleep as really_sleep  # conftest.py switches time.sleep off
 from types import SimpleNamespace
 
 import accounts
@@ -145,35 +148,79 @@ def test_if_the_proof_itself_breaks_the_accounts_are_deleted(stack, cloud, resid
     assert seen == [102 + len(residents)] and set(cloud.people()) == residents
 
 
-def press_ctrl_c_at(cloud, operation, *numbers):
-    """Someone presses Ctrl+C when the nth call of this kind is on its way."""
-    calls = Counter()
+@pytest.fixture
+def ctrl_c():
+    """Pressing Ctrl+C from inside a test: the signal goes to the main thread at once, as from a keyboard.
+    A test run that was started in the background has Ctrl+C switched off, so it is switched on here."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    main = threading.main_thread().ident
+    # Windows has no pthread_kill. There the press is only noticed when the main thread wakes up.
+    yield (
+        (lambda: signal.pthread_kill(main, signal.SIGINT))
+        if hasattr(signal, "pthread_kill")
+        else _thread.interrupt_main
+    )
+    signal.signal(signal.SIGINT, before)
 
-    def hook(**_):
-        calls[operation] += 1
-        if calls[operation] in numbers:
-            _thread.interrupt_main()
 
-    cloud.cognito.meta.events.register(f"before-call.cognito-idp.{operation}", hook)
-    return calls
-
-
-def test_ctrl_c_while_the_accounts_are_being_deleted_has_to_wait(stack, cloud, residents, capsys):
+def test_ctrl_c_while_the_accounts_are_being_deleted_has_to_wait(stack, cloud, residents, ctrl_c, capsys):
     """The clean-up at the end is a few quiet seconds, and that is when people get impatient."""
-    pressed = press_ctrl_c_at(cloud, "AdminDeleteUser", 3, 40)
+    deleted = Counter()
+
+    def impatient(**_):
+        deleted["accounts"] += 1
+        if deleted["accounts"] in (3, 40):
+            ctrl_c()
+
+    cloud.cognito.meta.events.register("before-call.cognito-idp.AdminDeleteUser", impatient)
     assert prove_it() == 0
-    assert pressed["AdminDeleteUser"] == 102 and set(cloud.people()) == residents
+    assert deleted["accounts"] == 102 and set(cloud.people()) == residents
     shown = capsys.readouterr().out
     assert shown.count("One moment") == 2 and "PROOF PASSED" in shown
 
 
-def test_ctrl_c_twice_while_the_accounts_are_being_made_leaves_none(stack, cloud, residents):
-    """The first one stops the run. The second one must not stop the tidying up."""
-    press_ctrl_c_at(cloud, "AdminCreateUser", 30)
-    press_ctrl_c_at(cloud, "AdminSetUserPassword", 30)  # of an account that was already on its way
+def test_ctrl_c_twice_while_the_accounts_are_being_made_leaves_none(
+    stack, cloud, residents, ctrl_c, monkeypatch
+):
+    """The first one stops the run. The second one comes while an account is still on its way to
+    Cognito. If we began to delete at once, it would arrive after its own deletion, and stay."""
+    make, delete = cloud.accounts.create_silently, cloud.accounts.delete
+    on_the_way, arrived, deleted_too_early = [], [], threading.Event()
+
+    def slow_network(email, name):
+        if email.split("-")[2].startswith("30@"):
+            on_the_way.append(email)
+            ctrl_c()  # the run stops, and waits for what is on its way
+            really_sleep(0.3)
+            ctrl_c()  # impatient
+            deleted_too_early.wait(timeout=1)
+        make(email, name)
+        arrived.append(email)
+
+    def watched_delete(email):
+        too_early = email in on_the_way and email not in arrived
+        delete(email)
+        if too_early:
+            deleted_too_early.set()
+
+    monkeypatch.setattr(cloud.accounts, "create_silently", slow_network)
+    monkeypatch.setattr(cloud.accounts, "delete", watched_delete)
     with pytest.raises(KeyboardInterrupt):
         prove.main(["--stack", "blanket-run"])
+    assert on_the_way and not deleted_too_early.is_set()
     assert set(cloud.people()) == residents
+
+
+def test_ctrl_c_works_again_after_the_tidying_up(ctrl_c, capsys):
+    for ending in (None, Boom()):
+        with pytest.raises(Boom) if ending else contextlib.nullcontext(), prove.ctrl_c_has_to_wait():
+            ctrl_c()
+            if ending:
+                raise ending
+        assert "One moment" in capsys.readouterr().out
+        with pytest.raises(KeyboardInterrupt):
+            ctrl_c()
+            really_sleep(1)
 
 
 def test_an_account_that_cannot_be_deleted_does_not_save_the_others(stack, cloud, residents, capsys):
