@@ -233,10 +233,12 @@ sam deploy
 - **What stays:** the address of the API, the user pool, the groups and the data.
 - **`AuthMode` is gone.** If your `samconfig.toml` still names it, SAM ignores it. There is nothing to set.
 - **The old web page stops working.** Build the new one, see below.
-- **Old needs belong to nobody.** They were posted under a typed name, and no account has that name. They
-  stay on the board, and nobody can change them or read their codes. So close them in the old web app
-  *before* you update; the seed posted as Asha and as Farida. Or start clean with `sam delete` and a first
-  deploy; then the API gets a new address.
+- **Old needs and runs belong to nobody.** They were made under a typed name, and no account has that name.
+  After the update they stay on the board, and nobody can change, finish or close them. So tidy up in the old
+  web app *before* you update, in this order: finish every run (deliver it, or bring the bundle back), then
+  close the needs. The seed posted as Asha and as Farida.
+- **The clean way** for a stack that only holds made-up data: `sam delete`, then a first deploy. Then the API
+  gets a new address.
 
 ### The web app
 
@@ -269,11 +271,12 @@ guides on 18 December 2026.
   build: make `web/.env.local` as above, run `npm run build`, and zip the contents of `web/dist`. Variables
   in the console do nothing here.
 
-If a value is missing, the page says which one.
+If a value is missing, the page says which one. With a user pool, the address of the API has to be given
+too, also while developing: the local API knows no accounts.
 
 **Three people side by side, for the video:** open three windows first, then sign in in each of them. Each
-window is its own person. (A window that you open later starts as the last person who signed in. If you sign
-out there, that person's first window is signed out too.)
+window is its own person. (A window that you open later starts with the last sign-in of this browser. It is
+the same sign-in: if you sign out there, the window it came from is signed out too.)
 
 ### Run the proof against AWS
 
@@ -286,7 +289,7 @@ python tools/prove.py --stack blanket-run --out docs/results/prove-aws.json
 It makes 100 volunteers, a coordinator and an organiser in your user pool, signs all of them in, runs the
 proof, and deletes them again, also if something fails half way. No email is sent. First it checks that
 nobody gets in without an account: it asks every route without a token, with the old demo headers and with a
-home-made token.
+home-made token. While it deletes the accounts at the end, Ctrl+C has to wait.
 
 - These 102 accounts count for Cognito's 10,000 free people per month, each time you run it.
 - If the program was killed before it could delete them, run it again with `--clean-up`. That only deletes

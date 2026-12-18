@@ -344,7 +344,8 @@ The local API has demo sign-in, so there part 4 is not asked.
 It creates 102 accounts (100 volunteers, a coordinator, an organiser) with random passwords that only exist in
 the memory of that run, and signs each of them in. No email is sent. At the end it deletes every account it
 may have made, not only those it knows about: an answer can get lost. This also happens when the run breaks
-or someone presses Ctrl+C. If the program is killed, nobody is left to delete them; then
+or someone presses Ctrl+C. While it deletes, Ctrl+C has to wait and says so: stopping there would leave
+accounts behind without a word. If the program is killed, nobody is left to delete them; then
 `--clean-up` does it. The addresses are at `proof.example.com`, which belongs to nobody, so the clean-up can
 never hit a real person.
 
@@ -390,19 +391,32 @@ page. A request that was waiting is never sent in the name of another person.
 A 401 means that nothing was done, so the app renews the token once and sends the request again, also a POST.
 No connection is not a 401: then nobody is signed out.
 
+Every request belongs to one visit, from one sign-in screen to the next. When that visit is over, a late
+answer changes nothing any more: it cannot open the page again, cannot close the page of someone who has just
+signed in, and the request is never sent again in another name. Without this, an API that refuses tokens
+which Cognito still renews made the sign-in screen come and go many times a second.
+
 ### Each browser tab is still its own person
 
-Three windows can show three roles, as before. A new tab starts with whoever signed in last. Signing out
-also closes other tabs with that same sign-in, and nobody else's.
+Three windows can show three roles, as before. Each tab keeps its own tokens. The browser keeps one copy, of
+the last sign-in, and a new tab starts with that. Signing out ends that sign-in in every tab that has a copy
+of it, and in no other tab: the tab that signs out says which sign-in has ended, and a sign-in is known by its
+refresh token.
 
 The library can sync tabs by itself, but that is made for tabs that share one person. With one person per tab it made
 Ravi's tab look signed out for a second when Omar signed in next door. Only a test in a real browser with three windows
 showed it. So the sync is off, and `storageOfThisTab` does the one thing we need.
 
+The first version of `storageOfThisTab` was wrong in two ways, and a second reader found both. A new tab
+copied the tokens of everyone, so Asha signing out could throw Omar out. And it guessed which sign-in had ended
+from the browser's copy, so with two sign-ins of the same person the wrong window closed.
+
 ### A page without its user pool does not offer the demo
 
 If the API is not on this computer and the user pool is missing from the settings, the page says which setting is
 missing. Otherwise a forgotten setting would show the role picker on the public page, and every request would fail.
+The other way round too: with a user pool, the address of the API has to be given. The local API knows no
+accounts, so falling back to it would end in a sign-in screen that comes back for ever.
 
 ### The screen for "no role" has one button
 
