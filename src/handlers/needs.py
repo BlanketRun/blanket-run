@@ -1,6 +1,6 @@
 """/needs: the needs board, and the coordinator's own needs."""
 
-from blanket import needs, runs, validate, web
+from blanket import intake, needs, runs, validate, web
 
 
 def board(request):
@@ -24,6 +24,13 @@ def change(request):
     return {"need": needs.view(needs.change(request.user, request.path["needId"], request.body))}
 
 
+def draft(request):
+    """A need read from a message, to fill in the form. Nothing is stored: the coordinator posts it."""
+    message = validate.text(request.body, "message", "the message", longest=intake.LONGEST)
+    named_before = [{"shelterName": need["shelterName"]} for need in needs.listing("ALL", request.user)]
+    return intake.draft(message, named_before)
+
+
 def incoming(request):
     found = runs.incoming(request.user, request.path["needId"])
     return {"runs": [runs.view_for_coordinator(run) for run in found]}
@@ -36,5 +43,6 @@ handler = web.serve(
         "GET /needs/{needId}": (one,),
         "PATCH /needs/{needId}": (change, "coordinator"),
         "GET /needs/{needId}/incoming": (incoming, "coordinator"),
+        "POST /needs/draft": (draft, "coordinator"),
     }
 )

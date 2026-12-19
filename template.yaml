@@ -140,6 +140,9 @@ Resources:
         Incoming:
           Type: Api
           Properties: { RestApiId: !Ref Api, Method: get, Path: "/needs/{needId}/incoming" }
+        Draft:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Method: post, Path: /needs/draft }
 
   BundlesFunction:
     Type: AWS::Serverless::Function

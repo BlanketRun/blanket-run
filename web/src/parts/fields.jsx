@@ -13,6 +13,17 @@ export function TextField({ label, value, onChange, ...rest }) {
   );
 }
 
+/** Several lines of text, like a message pasted from WhatsApp. */
+export function MessageField({ label, value, onChange, ...rest }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <textarea id={id} value={value} onChange={(event) => onChange(event.target.value)} {...rest} />
+    </div>
+  );
+}
+
 /** A password that can be shown: it is hard to type blind, outdoors and with cold fingers. */
 export function PasswordField({ label, ...rest }) {
   const id = useId();

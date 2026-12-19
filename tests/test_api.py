@@ -10,7 +10,7 @@ from world import MIDDLE, claims_of, values
 # The API as it was agreed. Written out by hand, so a route cannot disappear by accident.
 AGREED = {
     "GET /needs", "POST /needs", "GET /needs/{needId}", "PATCH /needs/{needId}",
-    "GET /needs/{needId}/incoming",
+    "GET /needs/{needId}/incoming", "POST /needs/draft",
     "GET /bundles", "POST /bundles", "GET /bundles/{bundleId}",
     "GET /runs/suggested", "GET /runs/mine", "GET /runs/active", "GET /runs/{runId}",
     "POST /claims",

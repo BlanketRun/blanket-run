@@ -427,3 +427,24 @@ out. Without it, someone who used the wrong account would be stuck.
 
 The user pool has a group for donors, but the app has no screen for them. They see the live board, which the API
 already allowed.
+
+## 19 December 2026 - reading a need from a message
+
+Shelters already send their needs on WhatsApp, in Hinglish. Typing that into a form again is the step that
+gets skipped at 11 pm. So the form can be filled in from the message.
+
+**A draft, never a post.** `POST /needs/draft` stores nothing. The coordinator sees the form filled in and
+posts it as before, through the same checks. A wrong guess costs a look, not a wrong delivery.
+
+**Rules, not a model, for now.** The plan was Amazon Bedrock. This account gets "Operation not allowed" for
+every model, so the rules came first. They also have real upsides: every answer can be explained, they run in
+a millisecond and cost nothing. The answer has the same shape whichever reads the message, so Bedrock can be
+put behind it later.
+
+**Say what is unsure.** Each field is sure, `check` (a guess: "sweaters" became jackets) or `missing`. An
+item we do not carry ("gloves") is named, not swapped for another. A shelter the coordinator named before
+keeps that name, so the board does not show one shelter twice.
+
+**Measured.** tests/intake_cases.py holds messages with the draft a careful person would make. Cases the rules
+get wrong stay in, marked as known limits, so the score is honest. A second set was written after the rules
+were frozen.

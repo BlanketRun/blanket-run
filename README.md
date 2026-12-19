@@ -8,7 +8,9 @@ Our entry for Winter Hacks, December 2026. The hard part, in the words of the br
 
 > Keeping stock accurate when two volunteers claim the same bundle or a shelter's needs change mid-route.
 
-**Status:** everything below works on a laptop against a simulated AWS. **It has not run on real AWS yet.**
+**Status:** deployed on AWS in Mumbai (ap-south-1) on 19 December 2026. The proof passed there: 100
+claims for one bundle at once gave exactly 1 winner and 99 refusals, and one handover code sent 10 times at
+once counted the delivery once. The result is in [docs/results/prove-aws.json](docs/results/prove-aws.json).
 See [What works and what does not](#what-works-and-what-does-not).
 
 ## How it works
@@ -115,6 +117,31 @@ last local result is in [docs/results/prove-local.json](docs/results/prove-local
 **What a local pass does not show.** The local database (moto) is a simulation, and it does not promise
 to be atomic when several requests really arrive at once. So the local API answers one request at a time,
 and a local pass checks our logic only. The proof against the deployed stack is the real test.
+
+### Reading a need from a message
+
+Shelters send their needs as messages, often in Hinglish: *"Kashmere Gate pe aaj raat 40 kambal aur 10
+jacket chahiye, bahut urgent"*. A coordinator pastes the message above the "post a need" form, and
+`POST /needs/draft` fills the form in: 40 blankets and 10 jackets, Kashmere Gate, critical, by 9 pm. It
+stores nothing. The coordinator looks, changes what is wrong, and posts.
+
+The reader is rules, not a model, in [src/blanket/intake.py](src/blanket/intake.py): English, Hinglish and
+Hindi, number words ("do sau", "bees", "twenty five", "3 dozen", "डेढ़ सौ"), times ("2 ghante mein",
+"9 baje", "subah tak") and urgency ("turant", "फ़ौरन", "jaldi nahi", "कोई जल्दी नहीं", "aaram se"). It says what it is unsure of, field by field, and names
+what it did not understand ("15 gloves"), instead of guessing.
+
+How often it is right, from [tests/intake_cases.py](tests/intake_cases.py):
+
+```
+python tools/eval_intake.py --out docs/results/intake-eval.json
+```
+
+52 messages written while the rules were built: 49 fully right, and the 3 it gets wrong are kept as known
+limits (two shelters in one message, "about 50", a number that was corrected). 12 messages written after the
+rules were frozen: 12 fully right. The same people wrote both sets, so this is a check, not a promise.
+
+Amazon Bedrock was the plan for this, but this account cannot call Bedrock models yet. The reader keeps the
+same answer either way, so a model can replace the rules without the web app noticing.
 
 ### A stricter check, optional
 
@@ -318,7 +345,9 @@ was played in a real browser too: wrong password, first password, several roles,
 three windows. Cognito was played by a stand-in of our own that checks passwords and signs tokens. That test
 is not in this repository. The rules also passed on Amazon's DynamoDB Local, before sign-in was added.
 
-**Not checked: anything on real AWS.** Most likely to need a fix on the first deploy are things a
+**Checked on real AWS, 19 December:** the deploy, sign-in with the real Cognito and authorizer (the proof
+sends no token, a home-made token and the demo headers to every route, and all are refused), claims, pickup,
+the handover code and delivery in a browser with all roles. Written before that deploy, the things a
 simulation cannot show:
 
 - **Sign-in with the real Cognito and the real authorizer.** The tests ask SAM whether every route gets the
@@ -339,7 +368,6 @@ Amplify and the Windows commands have not been tried either.
 | "Forgot my password" in the app | `web/src/session.js` and `web/src/screens/SignIn.jsx`; the library has `resetPassword`. Until then the team sets a new one with `invite.py --ask-password`. |
 | Push messages (WebSocket) | `web/src/useLive.js` is the only place that asks the server on its own. On the server, listen on the event bus. |
 | Map | Every place in the API has `lat` and `lng`. `Directions` in `web/src/parts/bits.jsx` opens the phone's map until then, and `web/src/places.js` is a short list of areas. |
-| Hinglish or AI intake | Turn the message into the JSON of `POST /needs`. The checks in `src/blanket/validate.py` stay the same. |
 | Donor receipts | The stream of the deliveries table is on and nothing reads it yet. |
 | Hosting for the web app | Not in `template.yaml`. |
 

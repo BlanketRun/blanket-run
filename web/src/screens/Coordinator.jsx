@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { get, patch, post } from "../api.js";
 import { withJustAdded } from "../logic.js";
 import { Do, Freshness, Notice, Problem, Urgency, useAction } from "../parts/bits.jsx";
-import { ChoiceField, ItemsField, PlaceField, TextField, URGENCY_CHOICES } from "../parts/fields.jsx";
+import { ChoiceField, ItemsField, MessageField, PlaceField, TextField, URGENCY_CHOICES } from "../parts/fields.jsx";
 import { NeedStrips } from "../parts/Weave.jsx";
+import { PLACES } from "../places.js";
 import { useLive } from "../useLive.js";
 import { itemsText, timeText } from "../words.js";
 
@@ -203,6 +204,53 @@ const UNTIL = [
   ["12h", "In 12 hours"],
 ];
 
+// What a field of the draft is called on the form.
+const FIELD_WORD = {
+  shelterName: "the shelter's name",
+  area: "the area",
+  items: "the items",
+  urgency: "how urgent it is",
+  needBy: "the time",
+};
+const listed = (fields) => fields.map((field) => FIELD_WORD[field]).join(", ");
+
+/** A message as the shelter sent it fills in the form below. Nothing is posted until "Ask for this". */
+function FromMessage({ onDraft }) {
+  const action = useAction();
+  const [message, setMessage] = useState("");
+  const [read, setRead] = useState(null);
+  const fill = () =>
+    action.run("read", async () => {
+      const answer = await post("/needs/draft", { message });
+      setRead(answer);
+      onDraft(answer.draft);
+    });
+  const unsure = read ? [...read.check, ...read.missing] : [];
+  return (
+    <section className="from-message">
+      <MessageField
+        label="Got the need as a message? Paste it here"
+        value={message}
+        onChange={setMessage}
+        placeholder="Kashmere Gate pe aaj raat 40 kambal aur 10 jacket chahiye, bahut urgent"
+        maxLength={500}
+      />
+      <Problem problem={action.problem} />
+      <Do name="read" action={action} onClick={fill} disabled={Boolean(!message.trim() || action.busy)} className="quiet">
+        Fill in the form from the message
+      </Do>
+      {read && (
+        <Notice tone={unsure.length || read.notUnderstood.length ? "warn" : "plain"}>
+          <p>Filled in from the message. Check everything before you ask for it.</p>
+          {read.check.length > 0 && <p>Look closely at {listed(read.check)}: these are guesses.</p>}
+          {read.missing.length > 0 && <p>Not in the message, so left as it was: {listed(read.missing)}.</p>}
+          {read.notUnderstood.length > 0 && <p>Not understood: {read.notUnderstood.join(", ")}.</p>}
+        </Notice>
+      )}
+    </section>
+  );
+}
+
 function PostNeed({ lastShelter, onPosted, onCancel }) {
   const action = useAction();
   const [name, setName] = useState(lastShelter?.shelterName ?? "");
@@ -212,20 +260,34 @@ function PostNeed({ lastShelter, onPosted, onCancel }) {
   const [items, setItems] = useState({});
   const [urgency, setUrgency] = useState("high");
   const [until, setUntil] = useState("6h");
+  const [messageTime, setMessageTime] = useState(null);
+
+  const applyDraft = (draft) => {
+    if (Object.keys(draft.items).length) setItems(draft.items);
+    if (draft.urgency) setUrgency(draft.urgency);
+    if (draft.shelterName) setName(draft.shelterName);
+    if (draft.area) setPlace(PLACES.find((option) => option.name === draft.area.name) ?? { ...draft.area });
+    setMessageTime(draft.needBy);
+    if (draft.needBy) setUntil("message");
+    else if (until === "message") setUntil("6h");
+  };
+  const untilChoices = messageTime ? [["message", `By ${timeText(messageTime)}`], ...UNTIL] : UNTIL;
 
   const missing = !name.trim() ? "the shelter's name" : !place ? "the area" : !Object.values(items).some(Boolean) ? "at least one item" : "";
   const send = () =>
     action.run("post", async () => {
-      const needBy = new Date(Date.now() + Number.parseInt(until, 10) * 3_600_000).toISOString();
+      const needBy =
+        until === "message" ? messageTime : new Date(Date.now() + Number.parseInt(until, 10) * 3_600_000).toISOString();
       const body = { shelterName: name, lat: place.lat, lng: place.lng, items, urgency, needBy };
       onPosted((await post("/needs", body)).need);
     });
   return (
     <div className="form">
       <h1>What does your shelter need?</h1>
+      <FromMessage onDraft={applyDraft} />
       <ItemsField label="How many?" items={items} onChange={setItems} />
       <ChoiceField label="How urgent is it?" choices={URGENCY_CHOICES} value={urgency} onChange={setUrgency} />
-      <ChoiceField label="When do you need it?" choices={UNTIL} value={until} onChange={setUntil} />
+      <ChoiceField label="When do you need it?" choices={untilChoices} value={until} onChange={setUntil} />
       <TextField label="Shelter" value={name} onChange={setName} placeholder="Night shelter, Kashmere Gate" maxLength={80} />
       <PlaceField label="Where is it?" place={place} onChange={setPlace} />
       <Problem problem={action.problem} />

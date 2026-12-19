@@ -73,7 +73,7 @@ def test_the_proof_passes_with_100_signed_in_volunteers_and_leaves_nobody_behind
 
     shown = capsys.readouterr().out
     assert "PROOF PASSED" in shown and "FAIL" not in shown
-    assert "home-made token: all 19 routes refuse it, before our code" in shown
+    assert "home-made token: all 20 routes refuse it, before our code" in shown
     assert set(cloud.people()) == residents
     result = json.loads(report.read_text())
     assert result["passed"] and result["target"] == "deployed on AWS, 100 signed-in volunteers"
@@ -262,15 +262,15 @@ def test_one_open_route_fails_the_proof_even_if_our_code_refuses(stack, monkeypa
     monkeypatch.setattr(DeployedApp, "http", one_hole)
     assert prove_it() == 1
     shown = capsys.readouterr().out
-    assert "FAIL   no token: all 19 routes" in shown and "PROOF FAILED" in shown
+    assert "FAIL   no token: all 20 routes" in shown and "PROOF FAILED" in shown
 
 
 DOOR = {
-    "routes": 19,
-    "refusals": dict.fromkeys(("no token", "demo headers"), {"stopped by API Gateway": 19}),
-    "readable": 19,
-    "paths": 16,
-    "openQuestions": 16,
+    "routes": 20,
+    "refusals": dict.fromkeys(("no token", "demo headers"), {"stopped by API Gateway": 20}),
+    "readable": 20,
+    "paths": 17,
+    "openQuestions": 17,
 }
 
 
