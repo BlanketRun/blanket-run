@@ -448,3 +448,53 @@ keeps that name, so the board does not show one shelter twice.
 **Measured.** tests/intake_cases.py holds messages with the draft a careful person would make. Cases the rules
 get wrong stay in, marked as known limits, so the score is honest. A second set was written after the rules
 were frozen.
+
+## 20 December 2026 - a need that asks for less reroutes at once
+
+A coordinator posts 60 blankets, three volunteers claim 30, 20 and 10, and then she lowers it to 20. Until
+now the need stayed OPEN, so nobody was told and 40 extra blankets arrived. Only a need that became FILLED
+or CLOSED rerouted.
+
+**Write first, then announce.** `PATCH /needs/{needId}` writes the change, then puts one NeedChanged event
+on the bus, exactly as filling and closing already did. The same reroute Lambda does the work, and it reuses
+the same `_move`, so there is one place where a run changes shelter.
+
+**The table decides, not the event.** `reroute_need` reads the need again and looks at its status there. An
+event can arrive late: for a need that has filled since, the full reroute runs, and a run already on the road
+is moved too. An event that arrives after the coordinator raised the number back finds no surplus and does
+nothing. The status in the event is only for reading in a log.
+
+**Lowered to what has arrived is not a lower.** `needs.change` turns that into FILLED before it writes, so it
+takes the older path and announces FILLED. "Fewer" only ever means: the shelter still needs something.
+
+**Only what is not needed at all.** Per item type, every type a run carries must fit inside that type's
+surplus, counted again after each move. A type the shelter no longer asks for is surplus in full. A bundle of
+30 for a gap of 20 keeps going: we do not split bundles, and 30 at the door beats 0.
+
+**Only claims, latest first.** A volunteer already carrying a bundle keeps going: they have travelled, the
+shelter still wants something, and a lower must never ask for a bundle back. Of the claims, the latest one is
+moved first: that volunteer has waited least. A claim that ran out does not count as being on the way, or the
+surplus would look bigger than it is and a bundle the shelter still needs would be moved.
+
+**Its own words.** `reroutedFrom.because` is FILLED, CLOSED or LOWERED, and the end reason is NEED_LOWERED.
+"Kashmere Gate needs fewer of these now" - not "is full now", which would be untrue, and not "blankets",
+which would be untrue of a bundle of jackets. A test reads `WHY_LEFT` out of `web/src/words.js`, so a new
+reason cannot ship without words.
+
+**Only when something went down.** An amount lowered or a type removed announces; confirming a need, or
+changing its urgency or its time, does not. A new AWS account runs about ten Lambdas at once, and a reroute
+per edit would spend them on needs where nothing moves.
+
+**A lost event falls back to what we did before.** `GET /runs/mine` sends a lost NeedChanged again only for a
+need that has left OPEN, never for one that was only lowered. Every volunteer's app asks every four seconds,
+and each answer would otherwise start a reroute of every lowered need. The cost of losing one is what the
+README said until today: the surplus runs keep going, and they are rerouted when the shelter fills.
+
+**Two reroutes of one need at once.** The need is read again before each move, and the move itself is still
+conditional on the run's own status and shelter. So two reroutes that look at the same list pick the same run
+and collide on it; one wins and the other reads again. What is left is this: a reroute that picked its first
+run from the list as it was before another's move can move one run too many. Then the shelter shows a
+shortfall, the suggestions offer it a bundle again, and no count is wrong - a bundle is never on two lists,
+and nobody is cancelled or sent back by it. A version on the need that every change to its list bumps would
+close that window; it would also make every claim and every delivery write that attribute, and tonight the
+shortfall is the cheaper mistake.
