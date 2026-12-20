@@ -204,6 +204,8 @@ docs/              decisions with their reasons, and the results of the proof
 
 ## AI tools used
 
-We used Claude (Anthropic), through Claude Code and claude.ai, to help write and test the code and
-documents from our design; the team designed the system, reviewed every change, deployed it and ran
-the proof on AWS.
+## AI tools used
+
+We used Claude (Anthropic), through Claude Code and claude.ai, as a development assistant for code,
+tests and documentation. The architecture, design decisions, code reviews, AWS deployment and the
+proof run on AWS were handled by the team.
