@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { itemsText, kmText, minutesText, timeText } from "../src/words.js";
+import { itemsText, kmText, minutesText, timeText, WHY_LEFT } from "../src/words.js";
 
 test("items read like a sentence", () => {
   assert.equal(itemsText({ blanket: 1 }), "1 blanket");
@@ -27,4 +27,12 @@ test("a countdown always shows two digits for the seconds", () => {
 test("short ways are in metres", () => {
   assert.equal(kmText(0.42), "400 m");
   assert.equal(kmText(4.157), "4.2 km");
+});
+
+test("a shelter that needs fewer is not said to be full or closed", () => {
+  // These three sentences are read as "Kashmere Gate …". A lowered shelter is still open.
+  assert.deepEqual(Object.keys(WHY_LEFT).sort(), ["CLOSED", "FILLED", "LOWERED"]);
+  assert.equal(new Set(Object.values(WHY_LEFT)).size, 3);
+  assert.equal(WHY_LEFT.LOWERED, "needs fewer of these now");
+  assert.equal(WHY_LEFT["NEED_LOWERED".replace("NEED_", "")], WHY_LEFT.LOWERED);
 });

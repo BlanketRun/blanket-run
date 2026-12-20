@@ -78,7 +78,13 @@ def mine(volunteer):
 
 def _send_lost_events_again(found):
     """A run still heading to a need that is not open means its NeedChanged event is on its way,
-    or was lost. Sending it twice does no harm; losing it would leave a volunteer at a full shelter."""
+    or was lost. Sending it twice does no harm; losing it would leave a volunteer at a full shelter.
+
+    Only for a need that has left OPEN. A need that was lowered and is still open is never sent
+    again from here: every volunteer's app asks every few seconds, and each answer would start a
+    reroute. A lost event for a lower costs nothing worse than what we did before it existed:
+    the surplus runs keep going and are rerouted when the shelter fills.
+    """
     heading_to = [run["needId"] for run in found if run["status"] in ("CLAIMED", "IN_TRANSIT")]
     for need in db.get_many("Needs", "needId", heading_to):
         if need["status"] != "OPEN":

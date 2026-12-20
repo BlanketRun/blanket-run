@@ -104,6 +104,49 @@ def test_a_change_that_read_too_early_does_not_undo_a_delivery(world, stale):
     assert (after["delivered"], after["status"]) == ({"blanket": 20}, "FILLED")
 
 
+@pytest.mark.parametrize(
+    "change, told",
+    [
+        ({}, []),  # "yes, we still need this"
+        ({"urgency": "critical"}, []),
+        ({"needBy": "2026-12-25T07:00:00Z"}, []),
+        ({"items": {"blanket": 20}}, []),  # the same numbers again
+        ({"items": {"blanket": 60}}, []),  # more
+        ({"items": {"blanket": 20, "jacket": 5}}, []),  # a type added, none taken away
+        ({"items": {"blanket": 19}, "urgency": "low"}, ["OPEN"]),  # one blanket less
+        ({"items": {"jacket": 20}}, ["OPEN"]),  # blankets taken away
+        ({"items": {"blanket": 10, "jacket": 90}}, ["OPEN"]),  # fewer blankets, many more jackets
+        ({"status": "CLOSED"}, ["CLOSED"]),
+    ],
+)
+def test_a_need_that_stays_open_is_announced_only_when_it_asks_for_less(world, monkeypatch, change, told):
+    """Every announcement wakes the reroute Lambda, and a new account runs only about ten at once.
+    So confirming a need, or changing its urgency or its time, announces nothing."""
+    need = world.need({"blanket": 20})
+    said = []
+    monkeypatch.setattr("blanket.events.need_changed", lambda need_id, status: said.append(status))
+
+    assert world.change(need, **change).status == 200
+
+    assert said == told
+
+
+@pytest.mark.parametrize("asked", [20, 10])
+def test_lowering_to_what_has_arrived_or_below_it_fills_the_need(world, monkeypatch, asked):
+    """Not an open need that asks for less: the shelter is full. So the announcement is FILLED,
+    and every run on the way is rerouted, not only the surplus ones."""
+    need = world.need({"blanket": 60})
+    run = world.carrying("ravi", need)
+    world.deliver("ravi", run, world.code(run))
+    said = []
+    monkeypatch.setattr("blanket.events.need_changed", lambda need_id, status: said.append(status))
+
+    assert world.change(need, items={"blanket": asked}).body["need"]["status"] == "FILLED"
+
+    assert said == ["FILLED"]
+    assert world.trail(need)[-1] == "FILLED"
+
+
 def test_closing_at_the_moment_the_last_delivery_arrives_keeps_one_ending(world, just_before):
     """Two requests want the need to leave OPEN. Only one of them does it."""
     need, _ = world.need(), world.need(at=MIDDLE)

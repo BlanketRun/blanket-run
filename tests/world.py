@@ -126,9 +126,10 @@ class World:
         """The one-time timer of this run's claim goes off."""
         return self.app.call("ExpireClaimFunction", {"runId": run["runId"]})["expired"]
 
-    def event(self, need):
-        """EventBridge delivers NeedChanged to the reroute Lambda (once more)."""
-        detail = {"needId": need["needId"], "status": "CLOSED"}
+    def event(self, need, status="CLOSED"):
+        """EventBridge delivers NeedChanged to the reroute Lambda (once more). The status in the
+        event is on purpose not read by the Lambda, so a test may send any."""
+        detail = {"needId": need["needId"], "status": status}
         return self.app.call("RerouteFunction", {"detail-type": "NeedChanged", "detail": detail})
 
     # -------------------------------------------------------- longer steps ---

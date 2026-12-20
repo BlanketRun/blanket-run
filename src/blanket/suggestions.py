@@ -21,18 +21,19 @@ def for_volunteer(start=None, limit=10, skip_bundle=None, skip_need=None):
     return [_view(*best) for best in chosen]
 
 
-def best_need_for(run):
+def best_need_for(run, skip_need=None):
     """The best other shelter for a bundle that is already claimed, or None.
 
     Reads the needs from the table, not the index: the index may still list a shelter as open
-    just after it closed.
+    just after it closed. `skip_need` is the need the run is being moved off: a full or closed one
+    is already left out, but one that is open and asks for less has to be named.
     """
     now = clock.now()
     listed = db.query("Needs", "status", "OPEN", index="byStatus")
     ran_out = {bundle["runId"] for bundle in _claims_that_ran_out(now)}
     rated = []
     for need in db.get_many("Needs", "needId", [need["needId"] for need in listed]):
-        if need["status"] == "OPEN" and need["needId"] != run["needId"]:
+        if need["status"] == "OPEN" and need["needId"] not in (run["needId"], skip_need):
             wanted = scoring.missing(need, ran_out)
             score = scoring.rate(run["items"], run["dropPoint"], need, wanted, _is_stale(need, now))
             if score:

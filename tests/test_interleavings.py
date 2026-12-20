@@ -132,6 +132,35 @@ def test_a_pickup_and_a_need_being_closed(world, every_order, other_shelter):
     every_order(lambda: world.pickup("ravi", run), lambda: world.close(need), tell=tell)
 
 
+def test_a_pickup_and_the_need_being_lowered(world, every_order):
+    """The volunteer of the latest claim taps "I have picked it up" while the reroute is choosing.
+    Whatever the order, no bundle is sent to another shelter once it is in someone's hands: the
+    reroute reads the run again before it writes, and a lower may only move a claim."""
+    need = world.need({"blanket": 40})
+    world.need({"blanket": 40}, at=MIDDLE, by="bela")
+    world.claimed("ravi", need)
+    latest = world.claimed("meena", need)
+
+    def tell(answers):
+        pickup, lower = answers
+        assert (pickup.status, lower.status) == (200, 200)
+        for run in table("Runs"):
+            assert run["status"] in ("CLAIMED", "IN_TRANSIT")  # nobody cancelled, nobody sent back
+            trail = world.trail_of_bundle(run)
+            if "PICKED_UP" in trail:
+                assert "REROUTED" not in trail[trail.index("PICKED_UP") :]
+        assert run_of("meena")["status"] == "IN_TRANSIT"
+        assert run_of("ravi")["status"] == "CLAIMED"
+        # One bundle of 20 is left for the 20 that are wanted, whichever of the two it is.
+        assert len(world.stored("Needs", need)["incoming"]) == 1
+
+    every_order(
+        lambda: world.pickup("meena", latest),
+        lambda: world.change(need, items={"blanket": 20}),
+        tell=tell,
+    )
+
+
 def test_one_code_sent_twice(world, every_order):
     need = world.need({"blanket": 100})
     run = world.carrying("ravi", need)
@@ -193,6 +222,97 @@ def test_a_delivery_and_the_need_being_lowered(world, every_order):
         lambda: world.deliver("ravi", first, first["otp"]),
         lambda: world.change(need, items={"blanket": 20}),
         tell=tell,
+    )
+
+
+def test_a_delivery_and_a_lower_with_a_claim_waiting(world, every_order):
+    """The delivery fills the shelter, the lower makes the waiting claim surplus. Whichever comes
+    first, the volunteer who has not left yet is the one who is moved."""
+    need, other = world.need({"blanket": 60}), world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    carrying = world.carrying("ravi", need)
+    waiting = world.claimed("meena", need)
+
+    def tell(answers):
+        assert [answer.status for answer in answers] == [200, 200]
+        assert world.stored("Needs", need)["status"] == "FILLED"
+        moved = world.stored("Runs", waiting)
+        assert (moved["needId"], moved["status"]) == (other["needId"], "CLAIMED")
+        assert run_of("ravi")["status"] == "DELIVERED"
+
+    every_order(
+        lambda: world.deliver("ravi", carrying, carrying["otp"]),
+        lambda: world.change(need, items={"blanket": 20}),
+        tell=tell,
+    )
+
+
+def test_a_claim_and_the_need_being_lowered(world, every_order):
+    """A claim may join a need that was just lowered: the claim rule looks at what has arrived.
+    Whether it joins before or after the reroute, one bundle is left for the 20 that are wanted."""
+    need, bundle = world.need({"blanket": 40}), world.bundle()
+    world.need({"blanket": 40}, at=MIDDLE, by="bela")
+    world.claimed("meena", need)
+
+    def tell(answers):
+        claim, lower = answers
+        assert (claim.status, lower.status) == (200, 200)
+        stored = world.stored("Needs", need)
+        assert stored["status"] == "OPEN"
+        assert all(items == {"blanket": 20} for items in stored["incoming"].values())
+        # One bundle is left for the 20 that are wanted. Two, if the claim was put on the list
+        # after the reroute had read it: that one is moved on when the shelter fills up.
+        assert 1 <= len(stored["incoming"]) <= 2
+        assert sorted(run["status"] for run in table("Runs")) == ["CLAIMED", "CLAIMED"]
+
+    every_order(
+        lambda: world.claim("ravi", bundle, need),
+        lambda: world.change(need, items={"blanket": 20}),
+        tell=tell,
+    )
+
+
+def test_the_same_need_lowered_twice_at_once(world, every_order):
+    """The coordinator tapped twice, or the app sent its change again after a timeout."""
+    need, other = world.need({"blanket": 60}), world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    first = world.claimed("ravi", need)
+    second, third = world.claimed("meena", need), world.claimed("john", need)
+
+    def tell(answers):
+        assert [answer.status for answer in answers] == [200, 200]
+        stored = world.stored("Needs", need)
+        assert (stored["items"], stored["status"]) == ({"blanket": 20}, "OPEN")
+        assert stored["incoming"] == {first["runId"]: {"blanket": 20}}
+        for run in (second, third):
+            assert world.stored("Runs", run)["needId"] == other["needId"]
+
+    jobs = [lambda: world.change(need, items={"blanket": 20})] * 2
+    every_order(*jobs, tell=tell)
+
+
+def test_one_lowered_event_delivered_twice_at_once(world, every_order, monkeypatch):
+    """Two reroutes of the same lowered need at once. They read the need again before each move,
+    so they pick the same run and collide on it, and the run's own condition decides."""
+    need, other = world.need({"blanket": 60}), world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    first = world.claimed("ravi", need)
+    world.claimed("meena", need)
+    world.claimed("john", need)
+    with monkeypatch.context() as patch:
+        patch.setattr("blanket.events.need_changed", lambda *_: None)
+        world.change(need, items={"blanket": 20})
+
+    def tell(_):
+        left = world.stored("Needs", need)["incoming"]
+        # One bundle is left for the 20 that are wanted. None, if the second reroute picked its
+        # first run from the need as it was before the other's move: the worst case in
+        # docs/decisions.md, a shortfall the board shows and the suggestions offer again.
+        assert len(left) <= 1 and set(left) <= {first["runId"]}
+        for run in table("Runs"):
+            assert run["status"] == "CLAIMED"  # nobody is cancelled, nobody is sent back
+            assert run["rerouteCount"] <= 1  # and nobody is moved twice
+            assert run["needId"] in (need["needId"], other["needId"])
+
+    every_order(
+        lambda: world.event(need, status="OPEN"), lambda: world.event(need, status="OPEN"), tell=tell
     )
 
 

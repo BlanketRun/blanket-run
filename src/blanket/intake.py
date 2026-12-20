@@ -102,7 +102,7 @@ BEFORE_ITEM = {
 }  # fmt: skip
 AFTER_ITEM = {"x", "qty", "quantity", "pcs", "nos", "total", "count"}
 
-HOURS = {"ghante", "ghanta", "ghanton", "ghante", "hour", "hours", "hr", "hrs", "h", "घंटे", "घंटा"}
+HOURS = {"ghante", "ghanta", "ghanton", "hour", "hours", "hr", "hrs", "h", "घंटे", "घंटा"}
 CLOCK = {"baje", "bje", "pm", "am", "बजे", "oclock"}
 EVENING = {"raat", "rat", "shaam", "sham", "pm", "tonight", "evening", "night", "रात", "शाम"}
 MORNING = {"subah", "subha", "morning", "am", "सुबह"}
