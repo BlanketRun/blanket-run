@@ -1,13 +1,13 @@
 {
   "passed": true,
   "target": "deployed on AWS, 100 signed-in volunteers",
-  "at": "2026-12-19T12:08:00+00:00",
+  "at": "2026-12-20T13:08:23+00:00",
   "rule": {
-    "no token: all 19 routes refuse it, before our code": true,
-    "demo headers: all 19 routes refuse it, before our code": true,
-    "home-made token: all 19 routes refuse it, before our code": true,
-    "a browser can read the refusal: 19 x 401 SIGN_IN": true,
-    "a browser may ask first without a token: 16 paths": true,
+    "no token: all 20 routes refuse it, before our code": true,
+    "demo headers: all 20 routes refuse it, before our code": true,
+    "home-made token: all 20 routes refuse it, before our code": true,
+    "a browser can read the refusal: 20 x 401 SIGN_IN": true,
+    "a browser may ask first without a token: 17 paths": true,
     "100 claims at once: exactly 1 x 200": true,
     "100 claims at once: exactly 99 x 409 BUNDLE_TAKEN, and nothing else": true,
     "audit trail: exactly 1 CLAIMED": true,
@@ -19,33 +19,33 @@
     "audit trails: exactly 1 delivery each": true
   },
   "door": {
-    "routes": 19,
+    "routes": 20,
     "refusals": {
       "no token": {
-        "stopped by API Gateway": 19
+        "stopped by API Gateway": 20
       },
       "demo headers": {
-        "stopped by API Gateway": 19
+        "stopped by API Gateway": 20
       },
       "home-made token": {
-        "stopped by API Gateway": 19
+        "stopped by API Gateway": 20
       }
     },
-    "readable": 19,
-    "paths": 16,
-    "openQuestions": 16
+    "readable": 20,
+    "paths": 17,
+    "openQuestions": 17
   },
   "claims": {
     "answers": {
-      "409 BUNDLE_TAKEN": 99,
-      "200": 1
+      "200": 1,
+      "409 BUNDLE_TAKEN": 99
     },
     "audit": {
       "LOGGED": 1,
-      "CLAIM_REJECTED": 99,
-      "CLAIMED": 1
+      "CLAIMED": 1,
+      "CLAIM_REJECTED": 99
     },
-    "milliseconds": 1665
+    "milliseconds": 1957
   },
   "codes": {
     "answers": {
@@ -59,9 +59,9 @@
       "bundle": 1,
       "need": 1
     },
-    "milliseconds": 186
+    "milliseconds": 208
   },
   "sentAgain": {
-    "warm-up 500": 75
+    "warm-up 500": 74
   }
 }
