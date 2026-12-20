@@ -87,6 +87,8 @@ def change(coordinator, need_id, body):
             raise not_open(need)
         after = {**need, **changes}
         if after["status"] == "OPEN" and scoring.is_full(after):
+            # Lowered to what has already arrived, or below it: the shelter is full. This is the
+            # FILLED path, so every run on the way is rerouted, not only the surplus ones.
             after["status"] = "FILLED"
         action = {"OPEN": "CHANGED", "FILLED": "FILLED", "CLOSED": "CLOSED"}[after["status"]]
         at = clock.iso()
@@ -114,7 +116,19 @@ def change(coordinator, need_id, body):
             continue
         if after["status"] != "OPEN":
             events.need_changed(need_id, after["status"])
+        elif went_down(need["items"], after["items"]):
+            # Still open, but asking for less: the runs that are now surplus get another shelter.
+            events.need_changed(need_id, "OPEN")
         return require(need_id)
+
+
+def went_down(before, after):
+    """Does the shelter ask for less than it did? An amount lowered, or a type gone.
+
+    Only this announces a need that stays open. Confirming it, or changing the urgency or the
+    time, moves nobody, and an event per edit would use up the Lambdas we are allowed to run.
+    """
+    return any(after.get(kind, 0) < count for kind, count in before.items())
 
 
 def not_open(need, **extra):

@@ -3,7 +3,7 @@
 import pytest
 from world import DROP, FAR, MIDDLE, NEAR
 
-from blanket import scoring
+from blanket import scoring, suggestions
 
 
 def names(world, **options):
@@ -95,3 +95,16 @@ def test_a_rerouted_run_ignores_a_claim_that_ran_out(world, travel):
     travel(minutes=21)
     world.close(closing)
     assert world.stored("Runs", run)["needId"] == other["needId"]
+
+
+def test_the_need_a_run_is_moved_off_is_never_offered_as_the_next_best(world):
+    """A full or closed need is left out because it is not open. One that was lowered is still
+    open and still wants blankets, so the reroute has to name it."""
+    lowered = world.need({"blanket": 60}, at=NEAR, name="Lowered")
+    far = world.need({"blanket": 60}, at=FAR, name="Far away", by="bela")
+    elsewhere = world.need({"blanket": 60}, at=MIDDLE, name="Elsewhere", by="bela")
+    run = world.stored("Runs", world.claimed("ravi", elsewhere))
+
+    assert suggestions.best_need_for(run)["needId"] == lowered["needId"]  # the nearest one
+    assert suggestions.best_need_for(run, skip_need=lowered["needId"])["needId"] == far["needId"]
+    assert suggestions.best_need_for(run, skip_need=far["needId"])["needId"] == lowered["needId"]

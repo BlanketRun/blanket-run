@@ -1,10 +1,16 @@
-"""Guarantee 4: no run is left heading to a shelter that is full or closed."""
+"""Guarantee 4: no run is left heading to a shelter that is full or closed, or that has lowered
+what it asks for so far that a bundle is not needed there any more."""
+
+import re
+from pathlib import Path
 
 import pytest
 from world import FAR, MIDDLE, NEAR
 
-from blanket import db, reroute
+from blanket import db, reroute, scoring
 from blanket.errors import Busy
+
+WEB_WORDS = Path(__file__).parent.parent / "web" / "src" / "words.js"
 
 
 def fill(world, need, volunteer="first"):
@@ -308,10 +314,10 @@ def test_one_run_that_cannot_be_moved_does_not_stop_the_others(world, monkeypatc
     stuck, fine = world.carrying("ravi", need), world.carrying("meena", need)
     real = reroute._move
 
-    def move(run_id, from_need):
+    def move(run_id, from_need, because):
         if run_id == stuck["runId"]:
             raise Busy()
-        return real(run_id, from_need)
+        return real(run_id, from_need, because)
 
     monkeypatch.setattr(reroute, "_move", move)
     world.close(need)
@@ -319,3 +325,351 @@ def test_one_run_that_cannot_be_moved_does_not_stop_the_others(world, monkeypatc
     monkeypatch.setattr(reroute, "_move", real)
     world.mine("ravi")
     assert world.stored("Runs", stuck)["status"] == "RETURNING"
+
+
+# ------------------------------------------------- a need that asks for less ---
+# The shelter still needs something, so it stays open. Only the bundles it does not need at all
+# any more get another shelter, and only while nobody has travelled for them.
+
+
+def lower(world, need, items, lost=None):
+    """Lower a need. With lost=monkeypatch the NeedChanged event never arrives."""
+    if lost is None:
+        answer = world.change(need, items=items)
+        assert answer.status == 200, answer
+        return answer.body["need"]
+    with lost.context() as patch:
+        patch.setattr("blanket.events.need_changed", lambda *_: None)
+        return lower(world, need, items)
+
+
+def test_lowering_sixty_to_twenty_moves_the_bundles_that_are_not_needed_any_more(world):
+    """The gap: 30, 20 and 10 are on the way for 60, and the shelter now asks for 20."""
+    need = world.need({"blanket": 60}, name="Kashmere Gate")
+    other = world.need({"blanket": 60}, at=MIDDLE, name="Nizamuddin", by="bela")
+    big = world.claimed("ravi", need, {"blanket": 30})
+    middle = world.claimed("meena", need, {"blanket": 20})
+    small = world.claimed("john", need, {"blanket": 10})
+    old_code = world.code(small)
+
+    assert lower(world, need, {"blanket": 20})["status"] == "OPEN"
+
+    # The latest two claims cover the 40 too many. The 30 is only partly surplus, so it goes on:
+    # a bundle is never split.
+    assert world.stored("Needs", need)["incoming"] == {big["runId"]: {"blanket": 30}}
+    assert world.stored("Needs", other)["incoming"] == {
+        middle["runId"]: {"blanket": 20},
+        small["runId"]: {"blanket": 10},
+    }
+    assert world.stored("Runs", big)["needId"] == need["needId"]
+    assert world.code(small) != old_code  # a new shelter has a new code
+    assert world.trail_of_bundle(small) == ["LOGGED", "CLAIMED", "REROUTED"]
+
+
+def test_the_volunteer_is_told_the_shelter_needs_fewer_not_that_it_is_full(world):
+    need = world.need({"blanket": 40}, name="Kashmere Gate")
+    world.need({"blanket": 40}, at=MIDDLE, name="Nizamuddin", by="bela")
+    staying = world.claimed("ravi", need)
+    moved = world.claimed("meena", need)
+
+    lower(world, need, {"blanket": 20})
+
+    (seen,) = [run for run in world.mine("meena") if run["runId"] == moved["runId"]]
+    assert seen["status"] == "CLAIMED" and seen["shelter"]["name"] == "Nizamuddin"
+    assert seen["reroutedFrom"] == {
+        "needId": need["needId"],
+        "name": "Kashmere Gate",
+        "because": "LOWERED",
+    }
+    assert seen["rerouteCount"] == 1
+    assert world.stored("Runs", moved)["claimExpiresAt"] == moved["claimExpiresAt"]  # no extra time
+    assert world.stored("Runs", staying)["needId"] == need["needId"]
+
+
+def test_every_reason_a_run_is_moved_for_has_its_own_words_in_the_web_app():
+    """A reason without words shows up as "undefined" on a volunteer's phone, and borrowed words
+    would tell them a shelter is full when it only needs fewer."""
+    found = re.search(r"WHY_LEFT = \{(.*?)\};", WEB_WORDS.read_text(encoding="utf-8"), re.S)
+    words = dict(re.findall(r"(\w+): \"([^\"]+)\"", found.group(1)))
+    assert set(words) == {"FILLED", "CLOSED", reroute.LOWERED}
+    assert len(set(words.values())) == len(words), words
+    assert "full" not in words[reroute.LOWERED] and "nothing more" not in words[reroute.LOWERED]
+
+
+def test_what_counts_as_surplus_and_as_fully_surplus():
+    """Only arithmetic. Per item type, never items added up: 20 blankets do not fit in room for
+    20 jackets."""
+    need = {
+        "items": {"blanket": 20, "jacket": 20},
+        "delivered": {"blanket": 5},
+        "incoming": {"run-1": {"blanket": 30}, "run-2": {"jacket": 10, "sleeping_bag": 4}},
+    }
+    # 15 blankets and 20 jackets are still wanted, so 15 blankets and 4 sleeping bags are too many.
+    assert scoring.surplus(need) == {"blanket": 15, "jacket": 0, "sleeping_bag": 4}
+    assert scoring.surplus(need, {"run-1"}) == {"jacket": 0, "sleeping_bag": 4}
+    assert scoring.surplus({**need, "items": {"jacket": 20}}) == {
+        "blanket": 30,  # a type the shelter no longer asks for is surplus in full
+        "jacket": 0,
+        "sleeping_bag": 4,
+    }
+
+    room = scoring.surplus(need)
+    assert scoring.all_surplus({"blanket": 15}, room) is True
+    assert scoring.all_surplus({"blanket": 16}, room) is False
+    assert scoring.all_surplus({"sleeping_bag": 4}, room) is True
+    # Fifteen items in all, and room for nineteen, but not one jacket is surplus.
+    assert scoring.all_surplus({"blanket": 14, "jacket": 1}, room) is False
+
+
+def test_a_run_moves_only_if_every_type_it_carries_is_surplus(world):
+    """The latest claim carries jackets the shelter still wants, so the claim before it goes."""
+    need = world.need({"blanket": 20, "jacket": 20})
+    other = world.need({"blanket": 20, "jacket": 20}, at=MIDDLE, by="bela")
+    blankets = world.claimed("meena", need, {"blanket": 10})
+    mixed = world.claimed("ravi", need, {"blanket": 10, "jacket": 10})
+
+    lower(world, need, {"jacket": 20})  # no blankets at all any more
+
+    assert world.stored("Runs", mixed)["needId"] == need["needId"]
+    assert world.stored("Runs", blankets)["needId"] == other["needId"]
+
+
+def test_a_type_the_shelter_no_longer_asks_for_is_surplus_in_full(world):
+    need = world.need({"blanket": 20, "jacket": 20})
+    other = world.need({"jacket": 20}, at=MIDDLE, by="bela")
+    both = world.claimed("ravi", need, {"blanket": 20, "jacket": 20})
+    jackets = world.claimed("meena", need, {"jacket": 20})
+
+    lower(world, need, {"blanket": 20})
+
+    assert world.stored("Runs", jackets)["needId"] == other["needId"]
+    assert world.stored("Runs", both)["needId"] == need["needId"]  # its blankets are still wanted
+
+
+def test_lowering_to_what_has_arrived_moves_everyone_not_only_the_surplus(world):
+    """At or below what has arrived the shelter is full, and that is the older path: a volunteer
+    already on the road is moved too."""
+    need = world.need({"blanket": 60})
+    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    arrived = world.carrying("ravi", need)
+    world.deliver("ravi", arrived, world.code(arrived))
+    on_the_road = world.carrying("meena", need)
+
+    assert world.change(need, items={"blanket": 20}).body["need"]["status"] == "FILLED"
+
+    moved = world.stored("Runs", on_the_road)
+    assert (moved["status"], moved["needId"]) == ("IN_TRANSIT", other["needId"])
+    assert moved["reroutedFrom"]["because"] == "FILLED"
+
+
+def test_a_lower_leaves_a_volunteer_who_is_already_on_the_road_alone(world):
+    need = world.need({"blanket": 60})
+    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    carrying = world.carrying("ravi", need)
+    waiting = world.claimed("meena", need)
+
+    lower(world, need, {"blanket": 20})
+
+    assert world.stored("Runs", waiting)["needId"] == other["needId"]
+    still_going = world.stored("Runs", carrying)
+    assert (still_going["status"], still_going["needId"]) == ("IN_TRANSIT", need["needId"])
+    assert "reroutedFrom" not in still_going
+
+
+def test_a_lower_never_asks_for_a_bundle_back(world):
+    """Two volunteers are carrying 20 each for a shelter that now wants 20, and there is nowhere
+    else to go. A full shelter would ask one of them to turn back. A lower never does."""
+    need = world.need({"blanket": 40})
+    first, second = world.carrying("ravi", need), world.carrying("meena", need)
+
+    assert lower(world, need, {"blanket": 20})["status"] == "OPEN"
+
+    for run in (first, second):
+        stored = world.stored("Runs", run)
+        assert (stored["status"], stored["needId"]) == ("IN_TRANSIT", need["needId"])
+    assert [row["action"] for row in world.trail(need) if row == "RUN_REMOVED"] == []
+
+
+def test_a_surplus_claim_with_nowhere_else_to_go_is_cancelled_with_its_own_reason(world):
+    need = world.need({"blanket": 40}, name="Kashmere Gate")
+    staying = world.claimed("ravi", need)
+    extra = world.claimed("meena", need)
+
+    lower(world, need, {"blanket": 20})
+
+    stored = world.stored("Runs", extra)
+    assert (stored["status"], stored["endReason"]) == ("CANCELLED", "NEED_LOWERED")
+    assert world.stored("Bundles", extra)["status"] == "AVAILABLE"
+    assert world.stored("Needs", need)["incoming"] == {staying["runId"]: {"blanket": 20}}
+    assert world.stored("Runs", staying)["status"] == "CLAIMED"
+    (seen,) = [run for run in world.mine("meena") if run["runId"] == extra["runId"]]
+    assert seen["endReason"] == "NEED_LOWERED"  # the screen says "needs fewer of these now"
+
+
+def test_a_claim_that_ran_out_does_not_count_as_being_on_the_way(world, travel):
+    """A bundle nobody picked up brings nothing. Counting it would make the surplus look bigger
+    and move a bundle the shelter still needs."""
+    need = world.need({"blanket": 40})
+    world.need({"blanket": 40}, at=MIDDLE, by="bela")
+    gone = world.claimed("late", need)
+    travel(minutes=21)
+    live = world.claimed("ravi", need)
+
+    lower(world, need, {"blanket": 20})
+
+    assert world.stored("Runs", live)["needId"] == need["needId"]  # its 20 are the only 20 coming
+    assert world.stored("Runs", gone)["status"] == "CLAIMED"  # its own timer tidies it up
+    assert world.timer(gone) is True
+
+
+def test_raising_a_need_moves_nobody(world, monkeypatch):
+    need = world.need({"blanket": 20})
+    world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    run = world.claimed("ravi", need)
+    said = []
+    monkeypatch.setattr("blanket.events.need_changed", lambda need_id, status: said.append(status))
+
+    assert world.change(need, items={"blanket": 60}, urgency="critical").status == 200
+
+    assert said == []
+    assert world.stored("Needs", need)["incoming"] == {run["runId"]: {"blanket": 20}}
+
+
+def test_running_the_lowered_reroute_again_changes_nothing(world):
+    need = world.need({"blanket": 60})
+    world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    for who in ("ravi", "meena", "john"):
+        world.claimed(who, need)
+    lower(world, need, {"blanket": 20})
+    before = world.everything()
+
+    assert world.event(need, status="OPEN") == {}
+
+    assert world.everything() == before
+
+
+def test_a_claim_may_still_join_right_after_a_lower(world):
+    """The claim check asks what has arrived, not who is on the way, and we did not change it.
+    A claim can join a need that was just lowered; the reroute of the full need catches it."""
+    need = world.need({"blanket": 60})
+    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    staying = world.claimed("meena", need)
+    moved = world.claimed("john", need)
+    lower(world, need, {"blanket": 20})
+    assert world.stored("Runs", moved)["needId"] == other["needId"]
+
+    joined = world.claim("ravi", world.bundle(), need)
+
+    assert joined.status == 200, joined
+    assert joined.body["run"]["needId"] == need["needId"]
+    # And the shelter filling up is still what moves it on.
+    assert world.pickup("meena", staying).status == 200
+    world.deliver("meena", staying, world.code(staying))
+    assert world.stored("Needs", need)["status"] == "FILLED"
+    assert world.stored("Runs", joined.body["run"])["needId"] == other["needId"]
+
+
+def test_the_app_does_not_send_a_lost_lower_event_again(world, monkeypatch):
+    """Every volunteer's app asks every few seconds. If a need that is only lowered counted as a
+    lost event, each of those answers would start a reroute."""
+    need = world.need({"blanket": 60})
+    world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    run = world.claimed("ravi", need)
+    world.claimed("meena", need)
+    lower(world, need, {"blanket": 20}, lost=monkeypatch)
+
+    said = []
+    monkeypatch.setattr("blanket.events.need_changed", lambda need_id, status: said.append(status))
+    world.mine("ravi")
+    world.mine("meena")
+
+    assert said == []
+    assert world.stored("Runs", run)["needId"] == need["needId"]  # as before the fix: it goes on
+
+    # A need that has left OPEN is still repaired from here.
+    world.close(need)
+    said.clear()
+    world.mine("ravi")
+    assert said == ["CLOSED"]
+
+
+# ---------------------------------------------- races around a lowered need ---
+
+
+def test_a_late_event_for_a_need_that_has_filled_since_moves_everyone(world, monkeypatch):
+    """The event says OPEN, the table says FILLED. The table decides, so the run on the road is
+    moved as well."""
+    need = world.need({"blanket": 60})
+    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    arrived, stuck = world.carrying("ravi", need), world.carrying("meena", need)
+    with monkeypatch.context() as patch:
+        patch.setattr("blanket.events.need_changed", lambda *_: None)
+        world.change(need, items={"blanket": 20})
+        world.deliver("ravi", arrived, world.code(arrived))
+    assert world.stored("Needs", need)["status"] == "FILLED"
+    assert world.stored("Runs", stuck)["needId"] == need["needId"]
+
+    assert world.event(need, status="OPEN") == {stuck["runId"]: "MOVED"}
+
+    moved = world.stored("Runs", stuck)
+    assert (moved["needId"], moved["reroutedFrom"]["because"]) == (other["needId"], "FILLED")
+
+
+def test_an_event_that_arrives_after_the_number_went_up_again_does_nothing(world, monkeypatch):
+    need = world.need({"blanket": 60})
+    world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    world.claimed("ravi", need, {"blanket": 30})
+    world.claimed("meena", need, {"blanket": 30})
+    lower(world, need, {"blanket": 20}, lost=monkeypatch)
+    assert world.change(need, items={"blanket": 60}).body["need"]["status"] == "OPEN"
+    before = world.everything()
+
+    assert world.event(need, status="OPEN") == {}
+
+    assert world.everything() == before
+
+
+def test_a_second_reroute_that_starts_in_the_middle_moves_each_run_once(world, monkeypatch, just_before):
+    """EventBridge may deliver the same event twice. The second reroute does the whole job while
+    the first is about to write its first move; the first then finds its run gone."""
+    need = world.need({"blanket": 60})
+    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    big = world.claimed("ravi", need, {"blanket": 30})
+    small = world.claimed("meena", need, {"blanket": 10})
+    extra = world.claimed("john", need, {"blanket": 20})
+    lower(world, need, {"blanket": 20}, lost=monkeypatch)
+
+    inner = []
+    race = just_before("transact", "Needs", lambda: inner.append(world.event(need, status="OPEN")))
+    outcome = world.event(need, status="OPEN")
+
+    assert race["done"]
+    assert inner == [{extra["runId"]: "MOVED", small["runId"]: "MOVED"}]
+    assert outcome == {extra["runId"]: "ALREADY_GONE"}
+    assert world.stored("Needs", need)["incoming"] == {big["runId"]: {"blanket": 30}}
+    assert world.stored("Runs", extra)["rerouteCount"] == 1
+    assert world.stored("Runs", small)["rerouteCount"] == 1
+
+
+def test_the_worst_two_reroutes_at_once_can_do_is_move_one_run_too_many(world, monkeypatch, stale):
+    """A reroute that read the need before another one's move can move a run the shelter still
+    needs. Then the shelter shows a shortfall and is offered a bundle again, and no count is
+    wrong. See docs/decisions.md."""
+    need = world.need({"blanket": 60})
+    world.need({"blanket": 100}, at=MIDDLE, by="bela")
+    first = world.claimed("ravi", need)
+    world.claimed("meena", need)
+    world.claimed("john", need)
+    lower(world, need, {"blanket": 20}, lost=monkeypatch)
+    old_need = world.stored("Needs", need)  # all three still on the list
+
+    assert len(world.event(need, status="OPEN")) == 2  # the right two move
+    seen = stale("Needs", old_need)
+    assert world.event(need, status="OPEN") == {first["runId"]: "MOVED"}  # one too many
+
+    assert seen["times"] == 0
+    assert world.stored("Needs", need)["incoming"] == {}
+    world.bundle()
+    (board,) = [seen for seen in world.board() if seen["needId"] == need["needId"]]
+    assert board["progress"]["blanket"] == {"asked": 20, "arrived": 0, "onTheWay": 0, "missing": 20}
+    assert need["needId"] in [best["needId"] for best in world.suggested()]

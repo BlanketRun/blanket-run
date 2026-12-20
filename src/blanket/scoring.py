@@ -35,6 +35,25 @@ def missing(need, ignore=()):
     return {kind: max(0, left - coming.get(kind, 0)) for kind, left in not_arrived(need).items()}
 
 
+def surplus(need, ignore=()):
+    """Per item type: what is on the way beyond what the shelter still asks for.
+
+    A type it no longer asks for is not in not_arrived(), so all of it is surplus. `ignore` leaves
+    out runs whose claim ran out: they bring nothing, so counting them would inflate the surplus.
+    """
+    wanted = not_arrived(need)
+    coming = on_the_way(need, ignore)
+    return {kind: max(0, count - wanted.get(kind, 0)) for kind, count in coming.items()}
+
+
+def all_surplus(items, room):
+    """True if every type in `items` fits inside that type's room: none of it is needed any more.
+
+    Per type, never in total: 20 blankets do not fit in room for 20 jackets.
+    """
+    return all(count <= room.get(kind, 0) for kind, count in items.items())
+
+
 def covers(items, wanted):
     """The part of `items` that is wanted, by type."""
     useful = {kind: min(count, wanted.get(kind, 0)) for kind, count in items.items()}

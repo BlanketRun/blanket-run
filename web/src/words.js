@@ -60,4 +60,10 @@ export function kmText(km) {
   return km < 1 ? `${Math.max(50, Math.round(km * 20) * 50)} m` : `${km.toFixed(1)} km`;
 }
 
-export const WHY_LEFT = { FILLED: "is full now", CLOSED: "needs nothing more" };
+/** Why a run had to leave a shelter. Every `reroutedFrom.because` and `NEED_…` end reason the API
+ * can send needs its own words here: a lowered shelter is not full, and it has not closed. */
+export const WHY_LEFT = {
+  FILLED: "is full now",
+  CLOSED: "needs nothing more",
+  LOWERED: "needs fewer of these now",
+};
