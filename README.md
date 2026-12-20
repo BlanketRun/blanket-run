@@ -20,7 +20,7 @@ flowchart LR
   web[Web app] -- email and password --> cognito[Cognito] -- signed token --> web
   web -- token --> api[API Gateway checks the token] --> L[6 Lambdas, one per area]
   L --> db[(DynamoDB: needs, bundles, runs, deliveries, audit)]
-  L -- need is full or closed --> bus[EventBridge] --> reroute[Reroute Lambda] --> db
+  L -- need is full, closed or asks for less --> bus[EventBridge] --> reroute[Reroute Lambda] --> db
   L -- one timer per claim --> timer[EventBridge Scheduler] --> expire[Expire Lambda] --> db
 ```
 
@@ -32,7 +32,7 @@ nothing is written, and the code reads again.
 | **One winner per bundle** | A claim is one conditional update. The bundle must be free, or its claim must have run out. | `claims.py`, `_reserve` |
 | **20 minutes to pick up** | The time limit is part of that condition. A timer only tidies up, and cannot free a bundle that someone else holds by then. | `runs.py`, `expire` |
 | **A delivery counts once** | Run, bundle, the shelter's count, the delivery and the audit rows change in one transaction, or not at all. | `deliveries.py`, `_delivery` |
-| **No run is left heading to a full shelter** | A run gets on a need's list only while the need is open. When the need is full or closed, every run on the list is moved, cancelled or asked to come back. | `reroute.py` |
+| **No run is left heading to a full shelter, or one that asks for less** | A run gets on a need's list only while the need is open. When the need is full or closed, every run on the list is moved, cancelled or asked to come back. When it only asks for less, the bundles it does not need at all any more are moved, and nobody who is already carrying one is disturbed. | `reroute.py` |
 | **The code proves the handover** | Only the coordinator who posted the need sees it. Five wrong tries lock it. | `deliveries.py`, `confirm` |
 
 These five are in `src/blanket/`. Why things are the way they are is in
@@ -383,8 +383,6 @@ Amplify and the Windows commands have not been tried either.
   [docs/decisions.md](docs/decisions.md) says why we took it and what the way out is.
 - **No push.** A volunteer learns about a new shelter when the app is open, within a few seconds. With the
   phone in a pocket, they do not.
-- **A lowered need does not reroute at once.** If a shelter lowers its need but still needs something,
-  everyone on the way keeps going. They are rerouted when the need is full.
 - **A reroute starts from the drop point.** We do not know where the volunteer is by then, and distances are
   straight lines, not roads.
 - **A bundle moves as a whole.** A bundle of 25 for a gap of 5 delivers 25.
@@ -414,6 +412,9 @@ Always the simplest option that keeps the five promises. The reasons are in [doc
   someone else is on the way: they may never arrive.
 - After the 20 minutes a pickup is refused, even if nobody else came. Claim again.
 - In a reroute, runs that already carry a bundle are placed first.
+- A need that is lowered and still open reroutes at once, but only the bundles it does not need at all
+  any more, and only those nobody has picked up yet. A bundle that is partly needed goes on: we do not
+  split bundles, and 30 at the door beats 0.
 - The right code counts even if the need was closed a moment before: the blankets are in the shelter.
 - A volunteer may bring a bundle back without being asked.
 - Urgency counts 1, 2, 4 and 8. The distance is from the drop point to the shelter, plus the way to the drop

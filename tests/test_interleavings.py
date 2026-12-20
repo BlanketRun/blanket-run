@@ -132,6 +132,35 @@ def test_a_pickup_and_a_need_being_closed(world, every_order, other_shelter):
     every_order(lambda: world.pickup("ravi", run), lambda: world.close(need), tell=tell)
 
 
+def test_a_pickup_and_the_need_being_lowered(world, every_order):
+    """The volunteer of the latest claim taps "I have picked it up" while the reroute is choosing.
+    Whatever the order, no bundle is sent to another shelter once it is in someone's hands: the
+    reroute reads the run again before it writes, and a lower may only move a claim."""
+    need = world.need({"blanket": 40})
+    world.need({"blanket": 40}, at=MIDDLE, by="bela")
+    world.claimed("ravi", need)
+    latest = world.claimed("meena", need)
+
+    def tell(answers):
+        pickup, lower = answers
+        assert (pickup.status, lower.status) == (200, 200)
+        for run in table("Runs"):
+            assert run["status"] in ("CLAIMED", "IN_TRANSIT")  # nobody cancelled, nobody sent back
+            trail = world.trail_of_bundle(run)
+            if "PICKED_UP" in trail:
+                assert "REROUTED" not in trail[trail.index("PICKED_UP") :]
+        assert run_of("meena")["status"] == "IN_TRANSIT"
+        assert run_of("ravi")["status"] == "CLAIMED"
+        # One bundle of 20 is left for the 20 that are wanted, whichever of the two it is.
+        assert len(world.stored("Needs", need)["incoming"]) == 1
+
+    every_order(
+        lambda: world.pickup("meena", latest),
+        lambda: world.change(need, items={"blanket": 20}),
+        tell=tell,
+    )
+
+
 def test_one_code_sent_twice(world, every_order):
     need = world.need({"blanket": 100})
     run = world.carrying("ravi", need)
@@ -265,7 +294,8 @@ def test_one_lowered_event_delivered_twice_at_once(world, every_order, monkeypat
     so they pick the same run and collide on it, and the run's own condition decides."""
     need, other = world.need({"blanket": 60}), world.need({"blanket": 60}, at=MIDDLE, by="bela")
     first = world.claimed("ravi", need)
-    second, third = world.claimed("meena", need), world.claimed("john", need)
+    world.claimed("meena", need)
+    world.claimed("john", need)
     with monkeypatch.context() as patch:
         patch.setattr("blanket.events.need_changed", lambda *_: None)
         world.change(need, items={"blanket": 20})

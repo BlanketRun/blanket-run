@@ -633,7 +633,7 @@ def test_a_second_reroute_that_starts_in_the_middle_moves_each_run_once(world, m
     """EventBridge may deliver the same event twice. The second reroute does the whole job while
     the first is about to write its first move; the first then finds its run gone."""
     need = world.need({"blanket": 60})
-    other = world.need({"blanket": 60}, at=MIDDLE, by="bela")
+    world.need({"blanket": 60}, at=MIDDLE, by="bela")
     big = world.claimed("ravi", need, {"blanket": 30})
     small = world.claimed("meena", need, {"blanket": 10})
     extra = world.claimed("john", need, {"blanket": 20})
